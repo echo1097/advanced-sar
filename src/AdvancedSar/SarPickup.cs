@@ -13,6 +13,8 @@ namespace AdvancedSar
         private const float maxPickupSpeedKnots = 13;
         private const float altitudeToleranceFeet = 5;
         private const float departureClimbFeet = 150;
+        private const float postPickupClimbFeet = 500;
+        private const double postPickupClimbDistanceNmi = 10;
         private const float departureWaypointNmi = 1f;
         private const double departureClearanceNmi = 0.6;
         private const float stagingDistanceNmi = 0.7f;

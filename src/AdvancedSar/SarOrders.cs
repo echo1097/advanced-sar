@@ -286,6 +286,15 @@ namespace AdvancedSar
             routeToRaft(assignment, target, GameTime.missionElapsedTime, justClearedShip);
         }
 
+        private static float getPostPickupAltitude(Helicopter helicopter, float? savedAltitude)
+        {
+            float climbAltitude = Math.Max(savedAltitude ?? 0f, Utils.heightInFeetToUnity(postPickupClimbFeet));
+            if (helicopter._ceiling > 0)
+                climbAltitude = Math.Min(climbAltitude, helicopter._ceiling);
+
+            return climbAltitude;
+        }
+
         private static void routeToRaft(Assignment assignment, ObjectBase target, double missionTime,
             bool justClearedShip = false)
         {
@@ -295,10 +304,21 @@ namespace AdvancedSar
             assignment.retried = false;
             var raftPosition = target.getGeoPosition();
             var origin = helicopter.getGeoPosition();
+            double raftDistance = GeoPosition.HaversineDistanceNmi(origin, raftPosition);
             assignment.approachHeading = raftPosition.HeadingToPosition(origin);
             assignment.directApproach = justClearedShip &&
-                GeoPosition.HaversineDistanceNmi(origin, raftPosition) <= stagingDistanceNmi + stagingToleranceNmi;
-            assignment.directApproach |= assignment.savedAltitude.HasValue;
+                raftDistance <= stagingDistanceNmi + stagingToleranceNmi;
+            if (assignment.savedAltitude.HasValue && raftDistance > postPickupClimbDistanceNmi)
+            {
+                helicopter.DesiredAltitude.Value = getPostPickupAltitude(helicopter, assignment.savedAltitude);
+                assignment.savedAltitude = null;
+                assignment.directApproach = false;
+            }
+            else
+            {
+                assignment.directApproach |= assignment.savedAltitude.HasValue;
+            }
+
             startApproach(assignment, missionTime);
         }
 

@@ -127,7 +127,11 @@ namespace AdvancedSar
             var assignment = assignments[index];
             var helicopter = assignment.helicopter;
             var home = helicopter.getHomeBase();
+            float? savedAltitude = assignment.savedAltitude;
             endSar(index, null, restoreAltitude: false);
+            if (savedAltitude.HasValue)
+                helicopter.DesiredAltitude.Value = getPostPickupAltitude(helicopter, savedAltitude);
+
             if (!isAvailableHome(home))
             {
                 helicopter.ShowOrderFeedback("SAR ended. Home flight deck unavailable", 5f);
