@@ -9,7 +9,7 @@ using UnityEngine.SceneManagement;
 
 namespace AdvancedSar
 {
-    [BepInPlugin(PluginId, "Advanced SAR - Search & Rescue", "0.6.1")]
+    [BepInPlugin(PluginId, "Advanced SAR - Search & Rescue", "0.6.2")]
     public sealed class AdvancedSarPlugin : BaseUnityPlugin
     {
         private const string PluginId = "com.advancedsar.seapower";
