@@ -77,8 +77,7 @@ namespace AdvancedSar
                     return relative.relativePosition.value.Equals(relativePosition);
 
                 var currentPosition = current.WaypointPosition;
-                return currentPosition.Latitude == position.Latitude && currentPosition.Longitude == position.Longitude &&
-                    currentPosition._height == position._height;
+                return currentPosition.Latitude == position.Latitude && currentPosition.Longitude == position.Longitude;
             }
         }
 

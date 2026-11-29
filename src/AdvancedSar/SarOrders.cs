@@ -378,6 +378,11 @@ namespace AdvancedSar
                 helicopter._taskforce != null && helicopter.AcceptsOrdersFromPlayer;
         }
 
+        private static bool isPickupAltitudeLocked(SarStage stage)
+        {
+            return stage == SarStage.Descend || stage == SarStage.Pickup || stage == SarStage.Hover;
+        }
+
         private static bool hasUnchangedWaypoint(Assignment assignment)
         {
             var helicopter = assignment.helicopter;
@@ -388,7 +393,7 @@ namespace AdvancedSar
             var position = assignment.waypoint.WaypointPosition;
             var destination = assignment.destination;
             return position.Latitude == destination.Latitude && position.Longitude == destination.Longitude &&
-                (!assignment.savedAltitude.HasValue || position._height == destination._height);
+                (!isPickupAltitudeLocked(assignment.stage) || position._height == destination._height);
         }
 
         private static bool hasNoOrder(Helicopter helicopter)

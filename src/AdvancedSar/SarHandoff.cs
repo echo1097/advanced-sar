@@ -187,7 +187,7 @@ namespace AdvancedSar
             assignment.stageStarted = missionTime;
             assignment.lastPosition = position;
             moveSarWaypoint(assignment, getHoldPoint(raftPosition, assignment.approachHeading, assignment.holdSlot),
-                assignment.destination._height);
+                helicopter.DesiredAltitude.Value);
 
             helicopter.ShowOrderFeedback("SAR holding until the raft is clear", 5f);
             reportStatus(helicopter, "Holding for pickup.");
@@ -210,7 +210,7 @@ namespace AdvancedSar
 
             var holdPoint = getHoldPoint(raftPosition, assignment.approachHeading, assignment.holdSlot);
             if (GeoPosition.HaversineDistanceNmi(assignment.destination, holdPoint) >= pickupDriftNmi)
-                moveSarWaypoint(assignment, holdPoint, assignment.destination._height);
+                moveSarWaypoint(assignment, holdPoint, helicopter.DesiredAltitude.Value);
 
             if (crossedRadius(assignment.lastPosition, position, holdPoint, hoverEntryDistanceNmi))
                 assignment.holdReached = true;

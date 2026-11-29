@@ -288,7 +288,9 @@ namespace AdvancedSar
             }
 
             if (GeoPosition.HaversineDistanceNmi(assignment.destination, target) >= pickupDriftNmi)
-                moveSarWaypoint(assignment, target, assignment.destination._height);
+                moveSarWaypoint(assignment, target, isPickupAltitudeLocked(assignment.stage)
+                    ? assignment.destination._height
+                    : helicopter.DesiredAltitude.Value);
         }
 
         private static void suspendPickup(Assignment assignment)
@@ -425,9 +427,11 @@ namespace AdvancedSar
         private static void updateDeparture(int index, double missionTime, List<ObjectBase> activeRafts)
         {
             var assignment = assignments[index];
-            var position = assignment.helicopter.getGeoPosition();
+            var helicopter = assignment.helicopter;
+            var position = helicopter.getGeoPosition();
+            double requiredHeight = Math.Min(assignment.destination._height, helicopter.DesiredAltitude.Value);
             if (GeoPosition.HaversineDistanceNmi(assignment.departureOrigin, position) >= departureClearanceNmi &&
-                position._height >= assignment.destination._height - Utils.heightInFeetToUnity(altitudeToleranceFeet))
+                position._height >= requiredHeight - Utils.heightInFeetToUnity(altitudeToleranceFeet))
             {
                 if (hasActiveRaft(assignment, activeRafts) &&
                     findReachableSarTarget(assignment.helicopter, assignment.survivorRelation, out _,
