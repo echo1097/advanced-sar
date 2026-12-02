@@ -11,6 +11,8 @@ namespace AdvancedSar
     {
         private const double hotRefuelThreshold = 0.7;
         private const double hotRefuelRateKgPerSec = 7.7;
+        private const float deckLiftoffFeet = 60f;
+        private const double deckLiftoffSeconds = 5.0;
 
         private static readonly List<Recovery> recoveries = new List<Recovery>();
         private static readonly Dictionary<LaunchTaskParameters, Recovery> sarLaunches =
@@ -64,6 +66,10 @@ namespace AdvancedSar
             internal float refuelStartKg;
             internal float refuelCurrentKg;
             internal float fullActualRangeKm;
+            internal bool liftingOff;
+            internal double liftoffStartedAt;
+            internal Vector3 liftoffStartLocalPos;
+            internal float liftoffHeightUnity;
         }
 
         private sealed class LaunchWaypoint
@@ -621,6 +627,14 @@ namespace AdvancedSar
             if (helicopter == null || helicopter.IsDestroyed || helicopter.IsDespawned)
                 return;
 
+            if (recovery.liftingOff && landing._flightDeckTask != null)
+            {
+                releaseFromDeck(recovery, landing._flightDeckTask);
+                if (isAvailableHome(recovery.home) && hasNoOrder(helicopter))
+                    helicopter.setOrder(Order.Type.ReturnToBase, recovery.home, true);
+                return;
+            }
+
             if (landing._flightDeckTask?._stateMachine != null &&
                 ReferenceEquals(landing._flightDeckTask._stateMachine.CurrentState, landing) &&
                 helicopter._hfcs != null)
@@ -661,6 +675,26 @@ namespace AdvancedSar
             }
 
             double now = GameTime.missionElapsedTime;
+            if (recovery.liftingOff)
+            {
+                double progress = Math.Clamp((now - recovery.liftoffStartedAt) / deckLiftoffSeconds, 0.0, 1.0);
+                float smooth = (float)(progress * progress * (3.0 - 2.0 * progress));
+                var pos = recovery.liftoffStartLocalPos;
+                pos.y += recovery.liftoffHeightUnity * smooth;
+                helicopter.transform.localPosition = pos;
+
+                if (progress >= 1.0)
+                {
+                    var target = getDeckDepartureTarget(recovery, task, useFullFuel: false);
+                    if (target != null)
+                        departFromDeck(index, recovery, task, target);
+                    else
+                        removeRecovery(index, false);
+                }
+
+                return;
+            }
+
             while (!recovery.unloadingComplete && now >= recovery.nextDeckEvent)
             {
                 if (survivorsAboard(helicopter) > 0)
@@ -718,17 +752,21 @@ namespace AdvancedSar
                     if (target == null)
                         endDeckStop(recovery);
                     else
-                        departFromDeck(index, recovery, task, target);
+                    {
+                        recovery.liftingOff = true;
+                        recovery.liftoffStartedAt = now;
+                        recovery.liftoffStartLocalPos = helicopter.transform.localPosition;
+                        recovery.liftoffHeightUnity = Utils.heightInFeetToUnity(deckLiftoffFeet);
+                        helicopter.PlayCodeAnimsForFlight(true);
+                    }
                 }
             }
         }
 
-        private static void departFromDeck(int index, Recovery recovery, FlightDeckTask task, ObjectBase target)
+        private static void releaseFromDeck(Recovery recovery, FlightDeckTask task)
         {
             var helicopter = recovery.helicopter;
             var deck = recovery.deck;
-            recovery.deckStop = null;
-            removeRecovery(index, false);
             task._recoveryPoint.ReleaseObject(helicopter);
             task._recoveryPoint.Release(helicopter);
             task._elevator?.ReleaseObject(helicopter);
@@ -741,6 +779,8 @@ namespace AdvancedSar
             helicopter._isInFlight = true;
             helicopter.GiveControl(recovery.home.getVelocityInKnots());
             helicopter._ignoreInCollisionAvoidanceAfterLaunch = true;
+            helicopter.DesiredAltitude.Value = Math.Max(helicopter.DesiredAltitude.Value,
+                (float)helicopter.getGeoPosition()._height);
             helicopter.setImmediateFlightConditions();
             helicopter.PlayCodeAnimsForFlight(true);
             helicopter.EnableColliders();
@@ -749,6 +789,14 @@ namespace AdvancedSar
             helicopter._weaponStatus = recovery.weaponStatus;
             helicopter.setEMCON(recovery.emcon, false);
             helicopter._statusInfo = string.Empty;
+        }
+
+        private static void departFromDeck(int index, Recovery recovery, FlightDeckTask task, ObjectBase target)
+        {
+            var helicopter = recovery.helicopter;
+            recovery.deckStop = null;
+            removeRecovery(index, false);
+            releaseFromDeck(recovery, task);
             pruneSkippedRafts(recovery.skippedRafts);
             startSarFlight(helicopter, target, recovery.survivorRelation, recovery.skippedRafts, afterTakeoff: true);
         }
