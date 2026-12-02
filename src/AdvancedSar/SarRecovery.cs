@@ -9,6 +9,9 @@ namespace AdvancedSar
 {
     internal static partial class SarOrders
     {
+        private const double hotRefuelThreshold = 0.7;
+        private const double hotRefuelRateKgPerSec = 7.7;
+
         private static readonly List<Recovery> recoveries = new List<Recovery>();
         private static readonly Dictionary<LaunchTaskParameters, Recovery> sarLaunches =
             new Dictionary<LaunchTaskParameters, Recovery>();
@@ -50,7 +53,17 @@ namespace AdvancedSar
             internal HelicopterLanding deckStop;
             internal double nextDeckEvent;
             internal int unloaded;
-            internal bool readyToDepart;
+            internal bool unloadingComplete;
+            internal double unloadingDoneAt;
+            internal bool hotRefueling;
+            internal bool refuelingComplete;
+            internal bool refuelReported;
+            internal double refuelStartedAt;
+            internal double lastFuelUpdate;
+            internal double refuelingDoneAt;
+            internal float refuelStartKg;
+            internal float refuelCurrentKg;
+            internal float fullActualRangeKm;
         }
 
         private sealed class LaunchWaypoint
@@ -456,6 +469,29 @@ namespace AdvancedSar
             recovery.home.ShowOrderFeedback($"SAR dropped off {survivors} survivors", 5f);
         }
 
+        private static void reportFuelTaken(Helicopter helicopter, float addedKg, float maxFuel)
+        {
+            int roundedKg = (int)Math.Round(addedKg);
+            if (roundedKg <= 0)
+                return;
+
+            int percent = maxFuel > 0 ? Math.Max(1, (int)Math.Round(addedKg / maxFuel * 100f)) : 0;
+            reportStatus(helicopter, $"Took on {roundedKg} kg of fuel (+{percent}%).");
+            helicopter.ShowOrderFeedback($"SAR refueled +{roundedKg} kg (+{percent}%)", 5f);
+        }
+
+        private static void applyDeckFuel(Helicopter helicopter, float fuelKg, float maxFuel, float fullActualRangeKm)
+        {
+            if (maxFuel <= 0)
+                return;
+
+            float clampedFuel = Math.Clamp(fuelKg, 0f, maxFuel);
+            float fraction = clampedFuel / maxFuel;
+            helicopter._hp._currentFuelMass = clampedFuel;
+            helicopter.RangeInKm.Value = helicopter._hp._maxRangeInKm * fraction;
+            helicopter.ActualRangeInKm.Value = fullActualRangeKm * fraction;
+        }
+
         [HarmonyPatch(typeof(HelicopterLanding), "onFixedUpdate")]
         private static class SarTouchdownPatch
         {
@@ -496,18 +532,56 @@ namespace AdvancedSar
                 return false;
 
             var recovery = recoveries[index];
-            int survivors = survivorsAboard(helicopter);
-            if (survivors == 0 || helicopter.EmbarkedGroundPersonnel >= helicopter._obp._transportCapacity ||
-                getDeckDepartureTarget(recovery, task) == null)
+            if (helicopter.EmbarkedGroundPersonnel >= helicopter._obp._transportCapacity)
                 return false;
 
+            int survivors = survivorsAboard(helicopter);
+            bool canRefuel = !helicopter._unlimitedFuel && helicopter._hp._maxFuel > 0 && helicopter._hp._maxRangeInKm > 0;
+            float currentFraction = canRefuel
+                ? Math.Clamp(helicopter.RangeInKm.Value / helicopter._hp._maxRangeInKm, 0f, 1f)
+                : 1f;
+            var currentFuelTarget = getDeckDepartureTarget(recovery, task, useFullFuel: false);
+            var fullFuelTarget = canRefuel ? getDeckDepartureTarget(recovery, task, useFullFuel: true) : currentFuelTarget;
+            if (fullFuelTarget == null)
+                return false;
+
+            bool needsRefuel = canRefuel && currentFraction < 0.999f &&
+                (currentFraction < hotRefuelThreshold || currentFuelTarget == null);
+            if (survivors == 0 && !needsRefuel)
+                return false;
+
+            double now = GameTime.missionElapsedTime;
             recovery.deckStop = landing;
-            recovery.nextDeckEvent = GameTime.missionElapsedTime + UnityEngine.Random.Range(5f, 10f) +
-                UnityEngine.Random.Range(3f, 5f);
+            recovery.unloadingComplete = survivors == 0;
+            if (!recovery.unloadingComplete)
+                recovery.nextDeckEvent = now + UnityEngine.Random.Range(5f, 10f) + UnityEngine.Random.Range(3f, 5f);
+            else
+                recovery.unloadingDoneAt = now;
+
+            recovery.hotRefueling = needsRefuel;
+            recovery.refuelingComplete = !needsRefuel;
+            if (needsRefuel)
+            {
+                float maxFuel = helicopter._hp._maxFuel;
+                float startFuelKg = maxFuel * currentFraction;
+                recovery.refuelStartKg = startFuelKg;
+                recovery.refuelCurrentKg = startFuelKg;
+                recovery.fullActualRangeKm = currentFraction > 0.001f
+                    ? helicopter.ActualRangeInKm.Value / currentFraction
+                    : helicopter._hp._maxRangeInKm;
+                recovery.refuelStartedAt = now + UnityEngine.Random.Range(8f, 12f);
+                recovery.lastFuelUpdate = recovery.refuelStartedAt;
+                recovery.refuelReported = false;
+            }
+            else
+            {
+                recovery.refuelingDoneAt = now;
+            }
+
             return true;
         }
 
-        private static ObjectBase getDeckDepartureTarget(Recovery recovery, FlightDeckTask task)
+        private static ObjectBase getDeckDepartureTarget(Recovery recovery, FlightDeckTask task, bool useFullFuel = false)
         {
             var helicopter = recovery.helicopter;
             var deck = recovery.deck;
@@ -521,7 +595,17 @@ namespace AdvancedSar
 
             var position = recovery.home.getGeoPosition();
             double speed = helicopter._hp._maxSpeedSeaLevel;
-            double budget = getFuelBudgetSeconds(helicopter);
+            double budget;
+            if (useFullFuel && !helicopter._unlimitedFuel)
+            {
+                double burn = getFuelBurnPerSecond(helicopter);
+                budget = double.IsFinite(burn) && burn > 0 ? helicopter._hp._maxRangeInKm / burn : double.NaN;
+            }
+            else
+            {
+                budget = getFuelBudgetSeconds(helicopter);
+            }
+
             if (!double.IsFinite(speed) || speed <= 0 || (!helicopter._unlimitedFuel && !double.IsFinite(budget)))
                 return null;
 
@@ -542,8 +626,12 @@ namespace AdvancedSar
                 helicopter._hfcs != null)
                 helicopter._hfcs.stopRotors();
 
-            if (!recovery.readyToDepart && recovery.unloaded > 0 && isAvailableHome(recovery.home))
+            if (!recovery.unloadingComplete && recovery.unloaded > 0 && isAvailableHome(recovery.home))
                 reportOffload(recovery, helicopter, recovery.unloaded);
+
+            if (recovery.hotRefueling && !recovery.refuelingComplete &&
+                recovery.refuelCurrentKg - recovery.refuelStartKg >= 1f)
+                reportFuelTaken(helicopter, recovery.refuelCurrentKg - recovery.refuelStartKg, helicopter._hp._maxFuel);
         }
 
         private static void updateDeckStop(int index, Recovery recovery)
@@ -573,18 +661,8 @@ namespace AdvancedSar
             }
 
             double now = GameTime.missionElapsedTime;
-            while (now >= recovery.nextDeckEvent)
+            while (!recovery.unloadingComplete && now >= recovery.nextDeckEvent)
             {
-                if (recovery.readyToDepart)
-                {
-                    var target = getDeckDepartureTarget(recovery, task);
-                    if (target == null)
-                        endDeckStop(recovery);
-                    else
-                        departFromDeck(index, recovery, task, target);
-                    return;
-                }
-
                 if (survivorsAboard(helicopter) > 0)
                 {
                     helicopter._obp.CurrentTransportedOnBoard.Value--;
@@ -597,8 +675,50 @@ namespace AdvancedSar
                 {
                     if (recovery.unloaded > 0)
                         reportOffload(recovery, helicopter, recovery.unloaded);
-                    recovery.readyToDepart = true;
-                    recovery.nextDeckEvent += UnityEngine.Random.Range(2f, 4f);
+                    recovery.unloadingComplete = true;
+                    recovery.unloadingDoneAt = recovery.nextDeckEvent + UnityEngine.Random.Range(2f, 4f);
+                }
+            }
+
+            if (recovery.hotRefueling && !recovery.refuelingComplete && now >= recovery.refuelStartedAt)
+            {
+                if (!recovery.refuelReported)
+                {
+                    recovery.refuelReported = true;
+                    recovery.lastFuelUpdate = recovery.refuelStartedAt;
+                    reportStatus(helicopter, "Hot refueling on deck.");
+                }
+
+                double elapsed = now - recovery.lastFuelUpdate;
+                if (elapsed > 0)
+                {
+                    recovery.lastFuelUpdate = now;
+                    float maxFuel = helicopter._hp._maxFuel;
+                    double addedKg = elapsed * hotRefuelRateKgPerSec;
+                    recovery.refuelCurrentKg = Math.Min(maxFuel, recovery.refuelCurrentKg + (float)addedKg);
+                    applyDeckFuel(helicopter, recovery.refuelCurrentKg, maxFuel, recovery.fullActualRangeKm);
+
+                    if (recovery.refuelCurrentKg >= maxFuel - 0.01f)
+                    {
+                        recovery.refuelCurrentKg = maxFuel;
+                        applyDeckFuel(helicopter, maxFuel, maxFuel, recovery.fullActualRangeKm);
+                        recovery.refuelingComplete = true;
+                        recovery.refuelingDoneAt = now + UnityEngine.Random.Range(5f, 8f);
+                        reportFuelTaken(helicopter, recovery.refuelCurrentKg - recovery.refuelStartKg, maxFuel);
+                    }
+                }
+            }
+
+            if (recovery.unloadingComplete && recovery.refuelingComplete)
+            {
+                double departAt = Math.Max(recovery.unloadingDoneAt, recovery.refuelingDoneAt);
+                if (now >= departAt)
+                {
+                    var target = getDeckDepartureTarget(recovery, task, useFullFuel: false);
+                    if (target == null)
+                        endDeckStop(recovery);
+                    else
+                        departFromDeck(index, recovery, task, target);
                 }
             }
         }
