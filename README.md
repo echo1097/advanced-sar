@@ -11,7 +11,7 @@
 - From a ship's **Orders > Search & Rescue** menu, choose friendly or enemy survivors to dispatch its airborne helicopters with free seats and prepare its embarked helicopters. The flight deck selects the rescue, transport, passenger, ferry, or empty loadout with the most seats. You can cancel a queued launch from the flight deck.
 - Helicopters descend, hover for pickup, and move on to another raft if they have room and fuel.
 - Helicopters return to where they launched from (ship, airfield, etc), unload survivors, and relaunch automatically if reachable rafts remain. 
-- When another raft is reachable on the fuel aboard and the deck is clear for departure, a healthy helicopter unloads at touchdown, keeps its rotors spinning, and takes off from the same spot. Helicopters that need servicing use the normal recovery sequence.
+- When another raft is reachable and the deck is clear for departure, a healthy helicopter unloads at touchdown, keeps its rotors spinning, hot-refuels on deck if below 70% fuel (or if needed for the next raft), and takes off from the same spot. Helicopters that need servicing use the normal recovery sequence.
 
 ## Roadmap
 
