@@ -11,8 +11,8 @@ namespace AdvancedSar
     {
         private const double hotRefuelThreshold = 0.7;
         private const double hotRefuelRateKgPerSec = 7.7;
-        private const float deckLiftoffFeet = 60f;
-        private const double deckLiftoffSeconds = 5.0;
+        private const float deckLiftoffFeet = 80f;
+        private const double deckLiftoffSeconds = 6.0;
 
         private static readonly List<Recovery> recoveries = new List<Recovery>();
         private static readonly Dictionary<LaunchTaskParameters, Recovery> sarLaunches =

@@ -3,6 +3,7 @@
 ## 0.6.2
 
 - Healthy SAR helicopters can now hot-refuel on deck while unloading survivors if fuel is below 70% or too low for the next raft.
+- Fixed helicopters dipping through the flight deck when taking off after a deck stop.
 - Ordering a SAR helicopter to change altitude during takeoff, departure, transit, holding, or RTB no longer cancels SAR, and waypoint drift updates now keep the ordered altitude instead of resetting it. Changing altitude during final descent, pickup approach, or hover still cancels SAR.
 - After completing a pickup, SAR helicopters now climb to at least 500 feet (or back to their pre-pickup altitude if it was higher) when returning to base or flying more than 10 nautical miles to the next raft. Raft-to-raft transits within 10 nautical miles stay low for a direct approach.
 
