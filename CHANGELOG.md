@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Ship SAR now leaves busy helicopters and existing launch requests alone.
+- Helicopters waiting at a shared raft move on after five in-game minutes without a pickup. Losing the home deck ends the rescue with a warning.
+- Canceling SAR during vertical takeoff lets the helicopter finish climbing before returning control.
+- New saves preserve normal pickup settings and leave out the temporary SAR route and pickup height. Restart SAR after loading.
+- Cleaned up abandoned recoveries, old raft references and toolbar events. Helicopters now reuse their pickup lists.
+
 ## 0.6.2
 
 - Healthy SAR helicopters can now hot-refuel on deck while unloading survivors if fuel is below 70% or too low for the next raft.
