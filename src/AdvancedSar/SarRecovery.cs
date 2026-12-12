@@ -49,6 +49,8 @@ namespace AdvancedSar
             internal bool cooldownSkipped;
             internal bool quickTurnaround;
             internal bool retryWithRefuel;
+            internal double? blockedSince;
+            internal double lastHomeDistance = double.PositiveInfinity;
             internal PendingLaunchTask pending;
             internal LaunchTaskParameters launchParameters;
             internal List<LaunchWaypoint> launchWaypoints;
@@ -196,7 +198,7 @@ namespace AdvancedSar
                 if (!checkRecovery)
                     continue;
 
-                if (!isAvailableHome(recovery.home))
+                if (!isAvailableHome(recovery.home) || recovery.home._obp._flightDeck != recovery.deck)
                 {
                     removeRecovery(index, true);
                     continue;
@@ -212,16 +214,21 @@ namespace AdvancedSar
                     }
 
                     var order = helicopter.CurrentOrder.Value;
+                    bool hasTask = hasRecoveryTask(recovery);
                     bool redirected = order != null && order.OrderType != Order.Type.None &&
                         order.OrderType != Order.Type.ReturnToBase;
                     bool returnCanceled = (order == null || order.OrderType == Order.Type.None) &&
-                        !helicopter._isLanding && !hasActiveDeckTask(recovery.deck, helicopter);
+                        !helicopter._isLanding && !hasTask;
                     if (redirected || returnCanceled)
                     {
                         removeRecovery(index, false);
                         if (canReceiveSarOrders(helicopter))
                             reportStatus(helicopter, abortReport);
                     }
+                    else if (hasTask || isApproachingHome(recovery))
+                        recovery.blockedSince = null;
+                    else
+                        checkBlockedRecovery(index);
                     continue;
                 }
 
@@ -240,8 +247,14 @@ namespace AdvancedSar
                 var entry = findRecoveryEntry(recovery);
                 if (recovery.pending != null)
                 {
-                    if (recovery.deck.FlightDeckTasks.Contains(recovery.pending))
+                    if (isPendingLaunch(recovery.deck, recovery.pending))
+                    {
+                        if (recovery.deck.LaunchesDisabled && recovery.pending.launchAllowed)
+                            checkBlockedRecovery(index);
+                        else
+                            recovery.blockedSince = null;
                         continue;
+                    }
 
                     forgetLaunch(recovery);
                     if (!recovery.retryWithRefuel)
@@ -258,24 +271,11 @@ namespace AdvancedSar
                     removeRecovery(index, false);
                 else if (entry.Available)
                     queueRecoveredHelicopter(index, entry);
+                else if (hasRecoveryTask(recovery))
+                    recovery.blockedSince = null;
+                else
+                    checkBlockedRecovery(index);
             }
-        }
-
-        private static bool hasActiveDeckTask(FlightDeck deck, Helicopter helicopter)
-        {
-            foreach (var task in deck.FlightDeckTasks)
-            {
-                if (!task._isCancelled && task.Vehicle == helicopter && !deck._flightDeckTasksToRemove.Contains(task))
-                    return true;
-            }
-
-            foreach (var task in deck._flightDeckTasksToAdd)
-            {
-                if (!task._isCancelled && task.Vehicle == helicopter)
-                    return true;
-            }
-
-            return false;
         }
 
         private static AircraftRecoveryInventory.Entry findRecoveryEntry(Recovery recovery)
@@ -305,13 +305,19 @@ namespace AdvancedSar
             }
 
             if (recovery.deck.LaunchesDisabled)
+            {
+                checkBlockedRecovery(index);
                 return;
+            }
 
             recovery.quickTurnaround &= hasDeckTarget(recovery, recovery.remainingRange);
             if (recovery.cooldownSkipped && !recovery.quickTurnaround &&
                 (GameTime.missionElapsedTime - recovery.landedAt) *
                 Globals._multipliers[OptionsManager.Instance.FlightDeckTimingsMode] < recovery.cooldownDuration)
+            {
+                recovery.blockedSince = null;
                 return;
+            }
 
             var vehicle = findVehicle(recovery.deck, entry.Type);
             var squadron = findSquadron(vehicle, entry.Squadron);
@@ -343,8 +349,12 @@ namespace AdvancedSar
             var pending = recovery.deck.createLaunchTask(vehicle, loadout, squadron,
                 squadron.Callsigns[callsignIndex], parameters, true, float.NaN);
             if (pending == null)
+            {
+                checkBlockedRecovery(index);
                 return;
+            }
 
+            recovery.blockedSince = null;
             recovery.pending = pending;
             recovery.launchParameters = parameters;
             sarLaunches.Add(parameters, recovery);
@@ -387,7 +397,13 @@ namespace AdvancedSar
             }
 
             if (!helicopter._isInFlight || !helicopter.IsControllable)
+            {
+                if (hasRecoveryTask(recovery))
+                    recovery.blockedSince = null;
+                else
+                    checkBlockedRecovery(index);
                 return;
+            }
 
             removeRecovery(index, false);
             if (!canReceiveSarOrders(helicopter))
@@ -841,6 +857,7 @@ namespace AdvancedSar
                 var helicopter = __state.helicopter;
                 __state.recoveryId = helicopter.AircraftRecoveryId;
                 __state.helicopter = null;
+            __state.blockedSince = null;
                 __state.landedAt = GameTime.missionElapsedTime;
                 offloadSurvivors(__state, helicopter, __state.survivors);
 
@@ -917,6 +934,7 @@ namespace AdvancedSar
                 }
 
                 recovery.helicopter = helicopter;
+            recovery.blockedSince = null;
                 forgetLaunch(recovery);
                 return __exception;
             }

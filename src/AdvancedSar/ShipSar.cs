@@ -219,10 +219,7 @@ namespace AdvancedSar
             foreach (var item in shipLaunches)
             {
                 var launch = item.Value;
-                if (isAvailableHome(launch.order.ship) && !launch.pending._isCancelled &&
-                    launch.pending.LaunchCount > 0 &&
-                    (launch.deck.FlightDeckTasks.Contains(launch.pending) ||
-                        launch.deck._flightDeckTasksToAdd.Contains(launch.pending)))
+                if (isAvailableHome(launch.order.ship) && isPendingLaunch(launch.deck, launch.pending))
                     continue;
 
                 shipLaunches.Remove(item.Key);
