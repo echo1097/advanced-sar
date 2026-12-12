@@ -38,8 +38,7 @@ namespace AdvancedSar
                 if (assignment == null || !hasUnchangedWaypoint(assignment))
                     return tasks;
 
-                if (assignment.savedAltitude is float altitude && isPickupAltitudeLocked(assignment.stage) &&
-                    helicopter.DesiredAltitude.Value == (float)assignment.destination._height)
+                if (assignment.savedAltitude is float altitude && helicopter.DesiredAltitude.Value == lowAltitude(assignment))
                     save.writeValue(section, "DesiredAltitude", Utils.unityHeightToFeet(altitude).ToString("0"));
 
                 var savedTasks = new ObservableCollection<ITaskViewModel>();
