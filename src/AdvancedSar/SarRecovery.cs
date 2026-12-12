@@ -223,8 +223,7 @@ namespace AdvancedSar
 
                     var order = helicopter.CurrentOrder.Value;
                     bool hasTask = hasRecoveryTask(recovery);
-                    bool redirected = order != null && order.OrderType != Order.Type.None &&
-                        order.OrderType != Order.Type.ReturnToBase;
+                    bool redirected = redirectedFromHome(order, recovery.home);
                     bool returnCanceled = (order == null || order.OrderType == Order.Type.None) &&
                         !helicopter._isLanding && !hasTask;
                     if (redirected || returnCanceled)
@@ -618,7 +617,7 @@ namespace AdvancedSar
             var deck = recovery.deck;
             var order = helicopter.CurrentOrder.Value;
             if (!isAvailableHome(recovery.home) || !canReceiveSarOrders(helicopter) || helicopter._userRoot == null ||
-                (order != null && order.OrderType != Order.Type.None && order.OrderType != Order.Type.ReturnToBase) ||
+                redirectedFromHome(order, recovery.home) ||
                 helicopter.Disabled || helicopter._overallDamage > 0 || helicopter._fuelTanksDropped ||
                 deck.LaunchesDisabled || !deck.CanOperateHelicopterInCurrentSeaState(task.VehicleType) ||
                 GameTime.missionElapsedTime - deck._lastLaunchTime <= deck._launchDelay)
@@ -700,8 +699,7 @@ namespace AdvancedSar
 
             var task = recovery.deckStop._flightDeckTask;
             var order = helicopter.CurrentOrder.Value;
-            if (!recovery.cancelAfterLiftoff && order != null && order.OrderType != Order.Type.None &&
-                order.OrderType != Order.Type.ReturnToBase)
+            if (!recovery.cancelAfterLiftoff && redirectedFromHome(order, recovery.home))
             {
                 reportStatus(helicopter, abortReport);
                 if (!recovery.liftingOff)
@@ -837,7 +835,12 @@ namespace AdvancedSar
             removeRecovery(index, false);
             releaseFromDeck(recovery, task);
             if (recovery.cancelAfterLiftoff)
+            {
+                var order = helicopter.CurrentOrder.Value;
+                if (order?.OrderType == Order.Type.ReturnToBase && order.TargetUnit == recovery.home)
+                    helicopter.setOrder(Order.Type.None, (ObjectBase)null, false);
                 return;
+            }
 
             if (target == null)
             {

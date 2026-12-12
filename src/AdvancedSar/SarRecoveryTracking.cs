@@ -6,6 +6,14 @@ namespace AdvancedSar
     {
         private const double recoveryGraceSeconds = 5 * 60;
 
+        private static bool redirectedFromHome(Order order, ObjectBase home)
+        {
+            if (order == null || order.OrderType == Order.Type.None)
+                return false;
+
+            return order.OrderType != Order.Type.ReturnToBase || (order.TargetUnit != null && order.TargetUnit != home);
+        }
+
         private static bool isPendingLaunch(FlightDeck deck, PendingLaunchTask pending)
         {
             return !pending._isCancelled && pending.LaunchCount > 0 &&
