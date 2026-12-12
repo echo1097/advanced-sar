@@ -385,7 +385,6 @@ namespace AdvancedSar
             var assignment = assignments[index];
             leaveRaft(assignment);
             assignment.pickupSubscription?.Dispose();
-            restorePickupPermission(assignment);
             if (assignment.waypoint != null)
                 sarWaypoints.Remove(assignment.waypoint);
             assignments.RemoveAt(index);

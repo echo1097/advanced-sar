@@ -61,7 +61,7 @@ namespace AdvancedSar
             internal float? savedAltitude;
             internal bool retried;
             internal bool directApproach;
-            internal bool? originalPickupPermission;
+            internal bool pickupAllowed;
             internal IDisposable pickupSubscription;
             private int lastOnBoard;
             internal double stageStarted;
@@ -101,7 +101,7 @@ namespace AdvancedSar
             {
                 int rescued = onBoard - lastOnBoard;
                 lastOnBoard = onBoard;
-                if (rescued <= 0 || stage != SarStage.Hover || !helicopter.RaftPickUpAllowed.Value)
+                if (rescued <= 0 || stage != SarStage.Hover || !pickupAllowed)
                     return;
 
                 lastPickupProgress = GameTime.missionElapsedTime;
@@ -115,15 +115,33 @@ namespace AdvancedSar
             {
                 var raftList = AccessTools.Field(typeof(ObjectsManager), nameof(ObjectsManager._listOfAllRafts));
                 var filter = AccessTools.Method(typeof(SarPickupPatch), nameof(getPickupRafts));
+                var permission = AccessTools.PropertyGetter(typeof(ObjectBase), nameof(ObjectBase.RaftPickUpAllowed));
+                var readValue = AccessTools.PropertyGetter(typeof(ReactiveProperty<bool>), nameof(ReactiveProperty<bool>.Value));
+                var checkPermission = AccessTools.Method(typeof(SarPickupPatch), nameof(canPickUp));
+                bool readingPermission = false;
                 foreach (var instruction in instructions)
                 {
                     yield return instruction;
-                    if (instruction.LoadsField(raftList))
+                    if (readingPermission && instruction.Calls(readValue))
+                    {
+                        yield return new CodeInstruction(OpCodes.Ldarg_0);
+                        yield return new CodeInstruction(OpCodes.Call, checkPermission);
+                    }
+                    else if (instruction.LoadsField(raftList))
                     {
                         yield return new CodeInstruction(OpCodes.Ldarg_0);
                         yield return new CodeInstruction(OpCodes.Call, filter);
                     }
+                    readingPermission = instruction.Calls(permission);
                 }
+            }
+
+            private static bool canPickUp(bool allowed, ObjectBase pickupUnit)
+            {
+                if (pickupUnit is Helicopter helicopter)
+                    return findAssignment(helicopter)?.pickupAllowed ?? allowed;
+
+                return allowed;
             }
 
             private static List<ObjectBase> getPickupRafts(List<ObjectBase> activeRafts, ObjectBase pickupUnit)
@@ -135,7 +153,7 @@ namespace AdvancedSar
                 if (assignment == null)
                     return activeRafts;
 
-                if (assignment.stage != SarStage.Hover || !hasActiveRaft(assignment, activeRafts))
+                if (!assignment.pickupAllowed || assignment.stage != SarStage.Hover || !hasActiveRaft(assignment, activeRafts))
                     return noPickupRafts;
 
                 return assignment.pickupRafts;
@@ -200,7 +218,7 @@ namespace AdvancedSar
             assignment.attemptDeadline = missionTime + pickupSeconds +
                 3 * secondsPerHour * distance / Math.Max(1, helicopter._hp._maxSpeedSeaLevel);
             assignment.stage = SarStage.Transit;
-            suspendPickup(assignment);
+            assignment.pickupAllowed = false;
             moveSarWaypoint(assignment, target, helicopter.DesiredAltitude.Value);
             updateApproach(assignment, position, raft, missionTime);
         }
@@ -297,13 +315,6 @@ namespace AdvancedSar
                     : helicopter.DesiredAltitude.Value);
         }
 
-        private static void suspendPickup(Assignment assignment)
-        {
-            var permission = assignment.helicopter.RaftPickUpAllowed;
-            assignment.originalPickupPermission ??= permission.Value;
-            permission.Value = false;
-        }
-
         private static void updatePickup(int index, double missionTime, List<ObjectBase> activeRafts)
         {
             var assignment = assignments[index];
@@ -367,9 +378,9 @@ namespace AdvancedSar
                 {
                     bool allowPickup = slow && distance <= pickupDistanceNmi &&
                         height <= Utils.heightInFeetToUnity(maxPickupHeightFeet);
-                    if (allowPickup && !helicopter.RaftPickUpAllowed.Value)
+                    if (allowPickup && !assignment.pickupAllowed)
                         assignment.lastPickupProgress = missionTime;
-                    helicopter.RaftPickUpAllowed.Value = allowPickup;
+                    assignment.pickupAllowed = allowPickup;
 
                     if (slow && distance > pickupDistanceNmi && missionTime - assignment.hoverStarted >= settleSeconds)
                     {
@@ -449,17 +460,6 @@ namespace AdvancedSar
 
             if (missionTime - assignment.stageStarted >= pickupSeconds)
                 endSar(index, "SAR ended. Helicopter did not clear the departure route");
-        }
-
-        private static void restorePickupPermission(Assignment assignment)
-        {
-            if (!assignment.originalPickupPermission.HasValue)
-                return;
-
-            if (assignment.helicopter != null)
-                assignment.helicopter.RaftPickUpAllowed.Value = assignment.originalPickupPermission.Value;
-
-            assignment.originalPickupPermission = null;
         }
 
         private static void skipRaft(Assignment assignment)
