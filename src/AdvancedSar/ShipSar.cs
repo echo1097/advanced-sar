@@ -48,7 +48,7 @@ namespace AdvancedSar
                 helicopter._isInFlight && !helicopter._isLanding && helicopter.IsControllable &&
                 !helicopter.Disabled && helicopter._userRoot != null && hasRoom(helicopter) &&
                 !hasOtherMission(helicopter) && !helicopter.HasWaypoints() && !helicopter.CommandPosition.HasValue &&
-                !assignments.Exists(item => item.helicopter == helicopter) &&
+                findAssignment(helicopter) == null &&
                 !recoveries.Exists(item => item.helicopter == helicopter);
         }
 

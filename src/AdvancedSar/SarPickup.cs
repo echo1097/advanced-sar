@@ -50,6 +50,7 @@ namespace AdvancedSar
         {
             internal readonly Helicopter helicopter;
             internal readonly RelationsState survivorRelation;
+            internal readonly List<ObjectBase> pickupRafts = new List<ObjectBase>(1);
             internal GoToWaypointTask waypoint;
             internal HashSet<ObjectBase> skippedRafts;
             internal ObjectBase raft;
@@ -129,14 +130,14 @@ namespace AdvancedSar
                 if (!(pickupUnit is Helicopter helicopter))
                     return activeRafts;
 
-                var assignment = assignments.Find(current => current.helicopter == helicopter);
+                var assignment = findAssignment(helicopter);
                 if (assignment == null)
                     return activeRafts;
 
                 if (assignment.stage != SarStage.Hover || !hasActiveRaft(assignment, activeRafts))
                     return noPickupRafts;
 
-                return new List<ObjectBase> { assignment.raft };
+                return assignment.pickupRafts;
             }
         }
 

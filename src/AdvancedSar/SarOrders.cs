@@ -64,7 +64,7 @@ namespace AdvancedSar
                 return;
 
             refreshAssignments();
-            if (assignments.Exists(assignment => assignment.helicopter == helicopter) ||
+            if (findAssignment(helicopter) != null ||
                 recoveries.Exists(recovery => recovery.helicopter == helicopter))
             {
                 helicopter.ShowOrderFeedback("SAR already in progress", 5f);
@@ -186,17 +186,21 @@ namespace AdvancedSar
             }
 
             updateDepartures(realTime);
-            if (assignments.Count == 0)
+            if (assignments.Count == 0 && recoveries.Count == 0)
                 return;
 
             double missionTime = GameTime.missionElapsedTime;
             bool checkRoutes = missionTime < lastRouteCheck || missionTime - lastRouteCheck >= routeCheckIntervalSeconds;
-            bool checkPickup = isPickupCheckDue(missionTime, realTime);
+            if (checkRoutes)
+            {
+                lastRouteCheck = missionTime;
+                foreach (var recovery in recoveries)
+                    pruneSkippedRafts(recovery.skippedRafts);
+            }
+
+            bool checkPickup = assignments.Count > 0 && isPickupCheckDue(missionTime, realTime);
             if (!checkRoutes && !checkPickup)
                 return;
-
-            if (checkRoutes)
-                lastRouteCheck = missionTime;
 
             refreshAssignments();
             if (assignments.Count == 0)
@@ -206,6 +210,9 @@ namespace AdvancedSar
             for (int index = assignments.Count - 1; index >= 0; index--)
             {
                 var assignment = assignments[index];
+                if (checkRoutes)
+                    pruneSkippedRafts(assignment.skippedRafts);
+
                 if (checkRoutes && needsToReturnForFuel(assignment.helicopter))
                 {
                     returnHome(index, "SAR returning for fuel");
@@ -392,6 +399,16 @@ namespace AdvancedSar
             }
         }
 
+        private static Assignment findAssignment(Helicopter helicopter)
+        {
+            foreach (var assignment in assignments)
+            {
+                if (assignment.helicopter == helicopter)
+                    return assignment;
+            }
+            return null;
+        }
+
         private static bool canReceiveSarOrders(Helicopter helicopter)
         {
             return helicopter != null && !helicopter.IsDestroyed && !helicopter.IsDespawned &&
@@ -485,7 +502,7 @@ namespace AdvancedSar
             bool bestShared = false;
             int fewestSurvivors = int.MaxValue;
             double bestDistance = double.PositiveInfinity;
-            var mine = helicopter == null ? null : assignments.Find(assignment => assignment.helicopter == helicopter);
+            var mine = helicopter == null ? null : findAssignment(helicopter);
 
             foreach (var raft in ObjectsManager.Instance._listOfAllRafts)
             {

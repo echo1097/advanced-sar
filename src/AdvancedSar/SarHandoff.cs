@@ -70,6 +70,8 @@ namespace AdvancedSar
 
         private static void joinRaftQueue(Assignment assignment)
         {
+            assignment.pickupRafts.Clear();
+            assignment.pickupRafts.Add(assignment.raft);
             assignment.hasTurn = false;
             assignment.holdReached = false;
             assignment.turnOrder = ++turnSequence;
@@ -77,6 +79,7 @@ namespace AdvancedSar
 
         private static void leaveRaft(Assignment assignment)
         {
+            assignment.pickupRafts.Clear();
             if (assignment.hasTurn && assignment.raft != null && !assignment.raft.IsDestroyed &&
                 !assignment.raft.IsDespawned && assignment.helicopter != null && !assignment.helicopter.IsDestroyed &&
                 !assignment.helicopter.IsDespawned && assignment.helicopter._isInFlight)
@@ -110,7 +113,7 @@ namespace AdvancedSar
 
         private static void pruneDepartures(double now)
         {
-            var stale = new List<ObjectBase>();
+            List<ObjectBase> stale = null;
             foreach (var item in raftDepartures)
             {
                 var raft = item.Key;
@@ -118,8 +121,14 @@ namespace AdvancedSar
                 if (raft == null || raft.IsDestroyed || raft.IsDespawned ||
                     helicopter == null || helicopter.IsDestroyed || helicopter.IsDespawned || !helicopter._isInFlight ||
                     now < item.Value.leftAt || now - item.Value.leftAt >= clearSeconds)
+                {
+                    stale ??= new List<ObjectBase>();
                     stale.Add(raft);
+                }
             }
+
+            if (stale == null)
+                return;
 
             foreach (var raft in stale)
                 raftDepartures.Remove(raft);
