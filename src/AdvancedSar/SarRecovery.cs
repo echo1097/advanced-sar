@@ -102,13 +102,9 @@ namespace AdvancedSar
             }
         }
 
-        private static bool needsToReturnForFuel(Helicopter helicopter)
+        private static bool needsToReturnForFuel(Helicopter helicopter, ObjectBase home)
         {
             if (helicopter._unlimitedFuel)
-                return false;
-
-            var home = helicopter.getHomeBase();
-            if (!isAvailableHome(home))
                 return false;
 
             double speed = helicopter._hp._maxSpeedSeaLevel;
@@ -125,7 +121,17 @@ namespace AdvancedSar
         private static bool isAvailableHome(ObjectBase home)
         {
             return home != null && !home.IsDestroyed && !home.IsDespawned &&
-                home._obp._flightDeck != null && !home._obp._flightDeck.DisabledByMission;
+                home._taskforce != null && home._obp?._flightDeck != null && !home._obp._flightDeck.DisabledByMission;
+        }
+
+        private static void reportLostHome(Helicopter helicopter)
+        {
+            if (!canReceiveSarOrders(helicopter))
+                return;
+
+            const string message = "SAR ended. Home flight deck unavailable.";
+            helicopter.ShowOrderFeedback(message, 5f);
+            reportStatus(helicopter, message);
         }
 
         private static int survivorsAboard(Helicopter helicopter)
@@ -155,7 +161,7 @@ namespace AdvancedSar
 
             if (!isAvailableHome(home))
             {
-                helicopter.ShowOrderFeedback("SAR ended. Home flight deck unavailable", 5f);
+                reportLostHome(helicopter);
                 return;
             }
 
@@ -201,6 +207,7 @@ namespace AdvancedSar
                 if (!isAvailableHome(recovery.home) || recovery.home._obp._flightDeck != recovery.deck)
                 {
                     removeRecovery(index, true);
+                    reportLostHome(recovery.helicopter);
                     continue;
                 }
 

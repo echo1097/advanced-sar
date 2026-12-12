@@ -9,6 +9,7 @@ namespace AdvancedSar
         private const double clearDistanceNmi = 0.3;
         private const double clearSeconds = 60;
         private const double holdExitNmi = 0.3;
+        private const double holdTimeoutSeconds = 5 * 60;
         private const float departurePruneInterval = 1f;
         private static readonly float[] holdOffsets = { 60, -60, 120, -120, 180 };
 
@@ -194,6 +195,8 @@ namespace AdvancedSar
             assignment.turnOrder = ++turnSequence;
             assignment.holdReached = false;
             assignment.stageStarted = missionTime;
+            assignment.lastPickupProgress = missionTime;
+            assignment.holdSurvivors = assignment.raft._obp.CurrentTransportedOnBoard.Value;
             assignment.lastPosition = position;
             moveSarWaypoint(assignment, getHoldPoint(raftPosition, assignment.approachHeading, assignment.holdSlot),
                 helicopter.DesiredAltitude.Value);
@@ -202,8 +205,9 @@ namespace AdvancedSar
             reportStatus(helicopter, "Holding for pickup.");
         }
 
-        private static void updateHolding(Assignment assignment, double missionTime)
+        private static void updateHolding(int index, double missionTime)
         {
+            var assignment = assignments[index];
             var helicopter = assignment.helicopter;
             var position = helicopter.getGeoPosition();
             var raftPosition = assignment.raft.getGeoPosition();
@@ -214,6 +218,21 @@ namespace AdvancedSar
                 assignment.approachHeading = raftPosition.HeadingToPosition(position);
                 startApproach(assignment, missionTime);
                 reportStatus(helicopter, "Moving in for pickup.");
+                return;
+            }
+
+            int survivors = assignment.raft._obp.CurrentTransportedOnBoard.Value;
+            if (survivors < assignment.holdSurvivors)
+            {
+                assignment.holdSurvivors = survivors;
+                assignment.lastPickupProgress = missionTime;
+            }
+
+            if (missionTime - assignment.lastPickupProgress >= holdTimeoutSeconds)
+            {
+                skipRaft(assignment);
+                reportStatus(helicopter, "No pickup progress for five minutes. Skipping this raft.");
+                continueSar(index);
                 return;
             }
 

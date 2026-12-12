@@ -76,6 +76,7 @@ namespace AdvancedSar
             internal bool hasTurn;
             internal long turnOrder;
             internal int holdSlot;
+            internal int holdSurvivors;
             internal bool holdReached;
 
             internal Assignment(Helicopter helicopter, ObjectBase raft, GoToWaypointTask waypoint, float approachHeading,
@@ -331,7 +332,7 @@ namespace AdvancedSar
 
             if (assignment.stage == SarStage.Holding)
             {
-                updateHolding(assignment, missionTime);
+                updateHolding(index, missionTime);
                 return;
             }
 

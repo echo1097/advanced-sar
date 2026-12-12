@@ -210,10 +210,18 @@ namespace AdvancedSar
             for (int index = assignments.Count - 1; index >= 0; index--)
             {
                 var assignment = assignments[index];
+                var home = assignment.helicopter.getHomeBase();
+                if (!isAvailableHome(home))
+                {
+                    endSar(index, null);
+                    reportLostHome(assignment.helicopter);
+                    continue;
+                }
+
                 if (checkRoutes)
                     pruneSkippedRafts(assignment.skippedRafts);
 
-                if (checkRoutes && needsToReturnForFuel(assignment.helicopter))
+                if (checkRoutes && needsToReturnForFuel(assignment.helicopter, home))
                 {
                     returnHome(index, "SAR returning for fuel");
                     continue;
