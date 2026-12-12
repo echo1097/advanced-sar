@@ -422,6 +422,12 @@ namespace AdvancedSar
             return order == null || order.OrderType == Order.Type.None;
         }
 
+        private static bool hasOtherMission(Helicopter helicopter)
+        {
+            return !hasNoOrder(helicopter) || helicopter._patrolZone != null ||
+                helicopter.Formation != null || helicopter.EmbarkedGroundPersonnel > 0;
+        }
+
         private static bool hasRoom(Helicopter helicopter)
         {
             return helicopter._obp._transportCapacity > 0 &&

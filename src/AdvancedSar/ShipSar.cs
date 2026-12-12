@@ -42,6 +42,16 @@ namespace AdvancedSar
             return false;
         }
 
+        private static bool isIdleForShipSar(Helicopter helicopter, ObjectBase ship)
+        {
+            return canReceiveSarOrders(helicopter) && helicopter.getHomeBase() == ship &&
+                helicopter._isInFlight && !helicopter._isLanding && helicopter.IsControllable &&
+                !helicopter.Disabled && helicopter._userRoot != null && hasRoom(helicopter) &&
+                !hasOtherMission(helicopter) && !helicopter.HasWaypoints() && !helicopter.CommandPosition.HasValue &&
+                !assignments.Exists(item => item.helicopter == helicopter) &&
+                !recoveries.Exists(item => item.helicopter == helicopter);
+        }
+
         private static void beginShipSar(ObjectBase ship, RelationsState side)
         {
             if (!hasShipSarRaft(ship, side))
@@ -54,11 +64,7 @@ namespace AdvancedSar
             int previousAssignments = assignments.Count;
             foreach (var aircraft in ObjectsManager.Instance._listOfAllAircraftObjects)
             {
-                if (aircraft is Helicopter helicopter && helicopter.getHomeBase() == ship &&
-                    helicopter._isInFlight && !helicopter._isLanding && canReceiveSarOrders(helicopter) &&
-                    helicopter.IsControllable && hasRoom(helicopter) &&
-                    !assignments.Exists(item => item.helicopter == helicopter) &&
-                    !recoveries.Exists(item => item.helicopter == helicopter))
+                if (aircraft is Helicopter helicopter && isIdleForShipSar(helicopter, ship))
                     beginSar(helicopter, side);
             }
             int started = assignments.Count - previousAssignments;
@@ -73,28 +79,15 @@ namespace AdvancedSar
                 tasks.AddRange(deck._flightDeckTasksToAdd);
                 foreach (var task in tasks)
                 {
-                    if (task._isCancelled || deck._flightDeckTasksToRemove.Contains(task))
+                    if (!(task is CoolDownTask cooldown) || task._isCancelled || deck._flightDeckTasksToRemove.Contains(task))
                         continue;
 
-                    if (task is CoolDownTask cooldown)
-                    {
-                        var vehicle = findVehicle(deck, cooldown.iniRef);
-                        if (vehicle?._type == VehicleType.Helicopter && PatrolZone.IsSARHelicopter(vehicle) &&
-                            !recoveries.Exists(item => item.deck == deck && item.recoveryId != null &&
-                                item.recoveryId == cooldown.RecoveryId) &&
-                            coolingHelicopters.TryAdd(cooldown, order))
-                            cooling++;
-                    }
-                    else if (task is PendingLaunchTask pending)
-                        queued += preparePendingLaunch(deck, pending, order);
-                    else if (task is LaunchTask && task.Vehicle is Helicopter launching && !launching._isInFlight &&
-                        hasRoom(launching) && hasNoOrder(launching) &&
-                        !recoveries.Exists(item => item.helicopter == launching))
-                    {
-                        var departure = trackShipTakeoff(launching, order);
-                        rememberLaunchWaypoints(departure);
-                        queued++;
-                    }
+                    var vehicle = findVehicle(deck, cooldown.iniRef);
+                    if (vehicle?._type == VehicleType.Helicopter && PatrolZone.IsSARHelicopter(vehicle) &&
+                        !recoveries.Exists(item => item.deck == deck && item.recoveryId != null &&
+                            item.recoveryId == cooldown.RecoveryId) &&
+                        coolingHelicopters.TryAdd(cooldown, order))
+                        cooling++;
                 }
 
                 foreach (var vehicle in deck._vehiclesOnBoard)
@@ -127,7 +120,7 @@ namespace AdvancedSar
             ship.ShowOrderFeedback($"SAR: {started} started, {queued} queued, {cooling} awaiting servicing", 5f);
         }
 
-        private static Recovery trackShipTakeoff(Helicopter helicopter, ShipSarOrder order)
+        private static void trackShipTakeoff(Helicopter helicopter, ShipSarOrder order)
         {
             var departure = new Recovery
             {
@@ -138,41 +131,9 @@ namespace AdvancedSar
                 survivorRelation = order.side
             };
             recoveries.Add(departure);
-            return departure;
         }
 
-        private static int preparePendingLaunch(FlightDeck deck, PendingLaunchTask pending, ShipSarOrder order)
-        {
-            var vehicle = pending.VehicleType;
-            var parameters = pending._ltp;
-            if (vehicle?._type != VehicleType.Helicopter || pending.LaunchCount <= 0 || parameters == null ||
-                shipLaunches.ContainsKey(parameters) || sarLaunches.ContainsKey(parameters))
-                return 0;
-
-            var current = vehicle.Loadouts[pending._loadoutIndex];
-            var best = bestLoadout(deck, vehicle, current);
-            if (best == null)
-                return 0;
-
-            if (best == current && parameters._missionType == FlightDeckTask.MissionType.None &&
-                parameters._groundCargo.Count == 0 && parameters._waypoints.Count == 0 &&
-                string.IsNullOrEmpty(parameters._patrolZoneID))
-            {
-                shipLaunches.Add(parameters, new ShipLaunch
-                {
-                    order = order,
-                    deck = deck,
-                    pending = pending
-                });
-                pending.launchAllowed = true;
-                return pending.LaunchCount;
-            }
-
-            deck.abortLaunchTask(pending._uid, false);
-            return 0;
-        }
-
-        private static Loadout bestLoadout(FlightDeck deck, VehicleTypeOnBoard vehicle, Loadout current = null)
+        private static Loadout bestLoadout(FlightDeck deck, VehicleTypeOnBoard vehicle)
         {
             Loadout best = null;
             int bestSeats = 0;
@@ -180,12 +141,10 @@ namespace AdvancedSar
             foreach (var loadout in vehicle.Loadouts)
             {
                 int rank = loadoutRank(loadout.Name);
-                if (rank == 0 || (loadout != current && (loadout.Available.Value <= 0 || !deck.CanLaunchVehicle(loadout, 1))))
+                if (rank == 0 || loadout.Available.Value <= 0 || !deck.CanLaunchVehicle(loadout, 1))
                     continue;
 
                 int seats = PatrolZone.GetSARTransportCapacity(loadout);
-                if (loadout == current)
-                    rank = int.MaxValue;
                 if (seats > 0 && (seats > bestSeats || (seats == bestSeats && rank > bestRank)))
                 {
                     best = loadout;

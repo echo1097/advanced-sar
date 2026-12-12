@@ -393,7 +393,7 @@ namespace AdvancedSar
             if (!canReceiveSarOrders(helicopter))
                 return;
 
-            if (!hasNoOrder(helicopter) || hasOtherWaypoints(recovery))
+            if (hasOtherMission(helicopter) || hasOtherWaypoints(recovery))
             {
                 reportStatus(helicopter, abortReport);
                 return;
