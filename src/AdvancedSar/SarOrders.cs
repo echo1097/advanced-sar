@@ -160,6 +160,15 @@ namespace AdvancedSar
                 int recoveryIndex = recoveries.FindIndex(recovery => recovery.helicopter == helicopter);
                 if (recoveryIndex >= 0)
                 {
+                    var recovery = recoveries[recoveryIndex];
+                    if (recovery.liftingOff && recovery.deckStop != null)
+                    {
+                        recovery.cancelAfterLiftoff = true;
+                        helicopter.ShowOrderFeedback("SAR canceled. Finishing takeoff", 5f);
+                        reportStatus(helicopter, "Canceling SAR after takeoff.");
+                        return;
+                    }
+
                     removeRecovery(recoveryIndex, true);
                     helicopter.ShowOrderFeedback("SAR canceled", 5f);
                     reportStatus(helicopter, "Canceling SAR.");
