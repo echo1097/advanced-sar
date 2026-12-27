@@ -2,8 +2,7 @@
 
 ## 0.6.3
 
-- **Begin SAR** from ships and helicopters now prioritizes friendly survivors, then rescues neutral survivors. **Begin SAR for Enemy Survivors** still targets only enemy rafts.
-- SAR messages now mention neutral rafts when no friendly or neutral rafts are available.
+- **Begin SAR** from ships and helicopters now prioritizes friendly survivors, then rescues neutral survivors. Previously neutral survivors were ignored (my fault)
 
 ## 0.6.2
 
