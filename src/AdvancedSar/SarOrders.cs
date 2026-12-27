@@ -64,7 +64,7 @@ namespace AdvancedSar
                 return;
 
             refreshAssignments();
-            if (assignments.Exists(assignment => assignment.helicopter == helicopter) ||
+            if (findAssignment(helicopter) != null ||
                 recoveries.Exists(recovery => recovery.helicopter == helicopter))
             {
                 helicopter.ShowOrderFeedback("SAR already in progress", 5f);
@@ -160,6 +160,15 @@ namespace AdvancedSar
                 int recoveryIndex = recoveries.FindIndex(recovery => recovery.helicopter == helicopter);
                 if (recoveryIndex >= 0)
                 {
+                    var recovery = recoveries[recoveryIndex];
+                    if (recovery.liftingOff && recovery.deckStop != null)
+                    {
+                        recovery.cancelAfterLiftoff = true;
+                        helicopter.ShowOrderFeedback("SAR canceled. Finishing takeoff", 5f);
+                        reportStatus(helicopter, "Canceling SAR after takeoff.");
+                        return;
+                    }
+
                     removeRecovery(recoveryIndex, true);
                     helicopter.ShowOrderFeedback("SAR canceled", 5f);
                     reportStatus(helicopter, "Canceling SAR.");
@@ -186,17 +195,21 @@ namespace AdvancedSar
             }
 
             updateDepartures(realTime);
-            if (assignments.Count == 0)
+            if (assignments.Count == 0 && recoveries.Count == 0)
                 return;
 
             double missionTime = GameTime.missionElapsedTime;
             bool checkRoutes = missionTime < lastRouteCheck || missionTime - lastRouteCheck >= routeCheckIntervalSeconds;
-            bool checkPickup = isPickupCheckDue(missionTime, realTime);
+            if (checkRoutes)
+            {
+                lastRouteCheck = missionTime;
+                foreach (var recovery in recoveries)
+                    pruneSkippedRafts(recovery.skippedRafts);
+            }
+
+            bool checkPickup = assignments.Count > 0 && isPickupCheckDue(missionTime, realTime);
             if (!checkRoutes && !checkPickup)
                 return;
-
-            if (checkRoutes)
-                lastRouteCheck = missionTime;
 
             refreshAssignments();
             if (assignments.Count == 0)
@@ -206,7 +219,18 @@ namespace AdvancedSar
             for (int index = assignments.Count - 1; index >= 0; index--)
             {
                 var assignment = assignments[index];
-                if (checkRoutes && needsToReturnForFuel(assignment.helicopter))
+                var home = assignment.helicopter.getHomeBase();
+                if (!isAvailableHome(home))
+                {
+                    endSar(index, null);
+                    reportLostHome(assignment.helicopter);
+                    continue;
+                }
+
+                if (checkRoutes)
+                    pruneSkippedRafts(assignment.skippedRafts);
+
+                if (checkRoutes && needsToReturnForFuel(assignment.helicopter, home))
                 {
                     returnHome(index, "SAR returning for fuel");
                     continue;
@@ -286,6 +310,15 @@ namespace AdvancedSar
             routeToRaft(assignment, target, GameTime.missionElapsedTime, justClearedShip);
         }
 
+        private static float getPostPickupAltitude(Helicopter helicopter, float? savedAltitude)
+        {
+            float climbAltitude = Math.Max(savedAltitude ?? 0f, Utils.heightInFeetToUnity(postPickupClimbFeet));
+            if (helicopter._ceiling > 0)
+                climbAltitude = Math.Min(climbAltitude, helicopter._ceiling);
+
+            return climbAltitude;
+        }
+
         private static void routeToRaft(Assignment assignment, ObjectBase target, double missionTime,
             bool justClearedShip = false)
         {
@@ -295,10 +328,21 @@ namespace AdvancedSar
             assignment.retried = false;
             var raftPosition = target.getGeoPosition();
             var origin = helicopter.getGeoPosition();
+            double raftDistance = GeoPosition.HaversineDistanceNmi(origin, raftPosition);
             assignment.approachHeading = raftPosition.HeadingToPosition(origin);
             assignment.directApproach = justClearedShip &&
-                GeoPosition.HaversineDistanceNmi(origin, raftPosition) <= stagingDistanceNmi + stagingToleranceNmi;
-            assignment.directApproach |= assignment.savedAltitude.HasValue;
+                raftDistance <= stagingDistanceNmi + stagingToleranceNmi;
+            if (assignment.savedAltitude.HasValue && raftDistance > postPickupClimbDistanceNmi)
+            {
+                helicopter.DesiredAltitude.Value = getPostPickupAltitude(helicopter, assignment.savedAltitude);
+                assignment.savedAltitude = null;
+                assignment.directApproach = false;
+            }
+            else
+            {
+                assignment.directApproach |= assignment.savedAltitude.HasValue;
+            }
+
             startApproach(assignment, missionTime);
         }
 
@@ -341,7 +385,6 @@ namespace AdvancedSar
             var assignment = assignments[index];
             leaveRaft(assignment);
             assignment.pickupSubscription?.Dispose();
-            restorePickupPermission(assignment);
             if (assignment.waypoint != null)
                 sarWaypoints.Remove(assignment.waypoint);
             assignments.RemoveAt(index);
@@ -372,10 +415,25 @@ namespace AdvancedSar
             }
         }
 
+        private static Assignment findAssignment(Helicopter helicopter)
+        {
+            foreach (var assignment in assignments)
+            {
+                if (assignment.helicopter == helicopter)
+                    return assignment;
+            }
+            return null;
+        }
+
         private static bool canReceiveSarOrders(Helicopter helicopter)
         {
             return helicopter != null && !helicopter.IsDestroyed && !helicopter.IsDespawned &&
                 helicopter._taskforce != null && helicopter.AcceptsOrdersFromPlayer;
+        }
+
+        private static bool isPickupAltitudeLocked(SarStage stage)
+        {
+            return stage == SarStage.Descend || stage == SarStage.Pickup || stage == SarStage.Hover;
         }
 
         private static bool hasUnchangedWaypoint(Assignment assignment)
@@ -388,13 +446,19 @@ namespace AdvancedSar
             var position = assignment.waypoint.WaypointPosition;
             var destination = assignment.destination;
             return position.Latitude == destination.Latitude && position.Longitude == destination.Longitude &&
-                (!assignment.savedAltitude.HasValue || position._height == destination._height);
+                (!isPickupAltitudeLocked(assignment.stage) || position._height == destination._height);
         }
 
         private static bool hasNoOrder(Helicopter helicopter)
         {
             var order = helicopter.CurrentOrder.Value;
             return order == null || order.OrderType == Order.Type.None;
+        }
+
+        private static bool hasOtherMission(Helicopter helicopter)
+        {
+            return !hasNoOrder(helicopter) || helicopter._patrolZone != null ||
+                helicopter.Formation != null || helicopter.EmbarkedGroundPersonnel > 0;
         }
 
         private static bool hasRoom(Helicopter helicopter)
@@ -454,7 +518,7 @@ namespace AdvancedSar
             bool bestShared = false;
             int fewestSurvivors = int.MaxValue;
             double bestDistance = double.PositiveInfinity;
-            var mine = helicopter == null ? null : assignments.Find(assignment => assignment.helicopter == helicopter);
+            var mine = helicopter == null ? null : findAssignment(helicopter);
 
             foreach (var raft in ObjectsManager.Instance._listOfAllRafts)
             {

@@ -9,6 +9,11 @@ namespace AdvancedSar
 {
     internal static partial class SarOrders
     {
+        private const double hotRefuelThreshold = 0.7;
+        private const double hotRefuelRateKgPerSec = 7.7;
+        private const float deckLiftoffFeet = 80f;
+        private const double deckLiftoffSeconds = 6.0;
+
         private static readonly List<Recovery> recoveries = new List<Recovery>();
         private static readonly Dictionary<LaunchTaskParameters, Recovery> sarLaunches =
             new Dictionary<LaunchTaskParameters, Recovery>();
@@ -44,13 +49,30 @@ namespace AdvancedSar
             internal bool cooldownSkipped;
             internal bool quickTurnaround;
             internal bool retryWithRefuel;
+            internal double? blockedSince;
+            internal double lastHomeDistance = double.PositiveInfinity;
             internal PendingLaunchTask pending;
             internal LaunchTaskParameters launchParameters;
             internal List<LaunchWaypoint> launchWaypoints;
             internal HelicopterLanding deckStop;
             internal double nextDeckEvent;
             internal int unloaded;
-            internal bool readyToDepart;
+            internal bool unloadingComplete;
+            internal double unloadingDoneAt;
+            internal bool hotRefueling;
+            internal bool refuelingComplete;
+            internal bool refuelReported;
+            internal double refuelStartedAt;
+            internal double lastFuelUpdate;
+            internal double refuelingDoneAt;
+            internal float refuelStartKg;
+            internal float refuelCurrentKg;
+            internal float fullActualRangeKm;
+            internal bool liftingOff;
+            internal bool cancelAfterLiftoff;
+            internal double liftoffStartedAt;
+            internal Vector3 liftoffStartLocalPos;
+            internal float liftoffHeightUnity;
         }
 
         private sealed class LaunchWaypoint
@@ -77,18 +99,13 @@ namespace AdvancedSar
                     return relative.relativePosition.value.Equals(relativePosition);
 
                 var currentPosition = current.WaypointPosition;
-                return currentPosition.Latitude == position.Latitude && currentPosition.Longitude == position.Longitude &&
-                    currentPosition._height == position._height;
+                return currentPosition.Latitude == position.Latitude && currentPosition.Longitude == position.Longitude;
             }
         }
 
-        private static bool needsToReturnForFuel(Helicopter helicopter)
+        private static bool needsToReturnForFuel(Helicopter helicopter, ObjectBase home)
         {
             if (helicopter._unlimitedFuel)
-                return false;
-
-            var home = helicopter.getHomeBase();
-            if (!isAvailableHome(home))
                 return false;
 
             double speed = helicopter._hp._maxSpeedSeaLevel;
@@ -105,7 +122,17 @@ namespace AdvancedSar
         private static bool isAvailableHome(ObjectBase home)
         {
             return home != null && !home.IsDestroyed && !home.IsDespawned &&
-                home._obp._flightDeck != null && !home._obp._flightDeck.DisabledByMission;
+                home._taskforce != null && home._obp?._flightDeck != null && !home._obp._flightDeck.DisabledByMission;
+        }
+
+        private static void reportLostHome(Helicopter helicopter)
+        {
+            if (!canReceiveSarOrders(helicopter))
+                return;
+
+            const string message = "SAR ended. Home flight deck unavailable.";
+            helicopter.ShowOrderFeedback(message, 5f);
+            reportStatus(helicopter, message);
         }
 
         private static int survivorsAboard(Helicopter helicopter)
@@ -128,10 +155,14 @@ namespace AdvancedSar
             var assignment = assignments[index];
             var helicopter = assignment.helicopter;
             var home = helicopter.getHomeBase();
+            float? savedAltitude = assignment.savedAltitude;
             endSar(index, null, restoreAltitude: false);
+            if (savedAltitude.HasValue)
+                helicopter.DesiredAltitude.Value = getPostPickupAltitude(helicopter, savedAltitude);
+
             if (!isAvailableHome(home))
             {
-                helicopter.ShowOrderFeedback("SAR ended. Home flight deck unavailable", 5f);
+                reportLostHome(helicopter);
                 return;
             }
 
@@ -174,9 +205,10 @@ namespace AdvancedSar
                 if (!checkRecovery)
                     continue;
 
-                if (!isAvailableHome(recovery.home))
+                if (!isAvailableHome(recovery.home) || recovery.home._obp._flightDeck != recovery.deck)
                 {
                     removeRecovery(index, true);
+                    reportLostHome(recovery.helicopter);
                     continue;
                 }
 
@@ -190,16 +222,20 @@ namespace AdvancedSar
                     }
 
                     var order = helicopter.CurrentOrder.Value;
-                    bool redirected = order != null && order.OrderType != Order.Type.None &&
-                        order.OrderType != Order.Type.ReturnToBase;
+                    bool hasTask = hasRecoveryTask(recovery);
+                    bool redirected = redirectedFromHome(order, recovery.home);
                     bool returnCanceled = (order == null || order.OrderType == Order.Type.None) &&
-                        !helicopter._isLanding && !hasActiveDeckTask(recovery.deck, helicopter);
+                        !helicopter._isLanding && !hasTask;
                     if (redirected || returnCanceled)
                     {
                         removeRecovery(index, false);
                         if (canReceiveSarOrders(helicopter))
                             reportStatus(helicopter, abortReport);
                     }
+                    else if (hasTask || isApproachingHome(recovery))
+                        recovery.blockedSince = null;
+                    else
+                        checkBlockedRecovery(index);
                     continue;
                 }
 
@@ -218,8 +254,14 @@ namespace AdvancedSar
                 var entry = findRecoveryEntry(recovery);
                 if (recovery.pending != null)
                 {
-                    if (recovery.deck.FlightDeckTasks.Contains(recovery.pending))
+                    if (isPendingLaunch(recovery.deck, recovery.pending))
+                    {
+                        if (recovery.deck.LaunchesDisabled && recovery.pending.launchAllowed)
+                            checkBlockedRecovery(index);
+                        else
+                            recovery.blockedSince = null;
                         continue;
+                    }
 
                     forgetLaunch(recovery);
                     if (!recovery.retryWithRefuel)
@@ -236,24 +278,11 @@ namespace AdvancedSar
                     removeRecovery(index, false);
                 else if (entry.Available)
                     queueRecoveredHelicopter(index, entry);
+                else if (hasRecoveryTask(recovery))
+                    recovery.blockedSince = null;
+                else
+                    checkBlockedRecovery(index);
             }
-        }
-
-        private static bool hasActiveDeckTask(FlightDeck deck, Helicopter helicopter)
-        {
-            foreach (var task in deck.FlightDeckTasks)
-            {
-                if (!task._isCancelled && task.Vehicle == helicopter && !deck._flightDeckTasksToRemove.Contains(task))
-                    return true;
-            }
-
-            foreach (var task in deck._flightDeckTasksToAdd)
-            {
-                if (!task._isCancelled && task.Vehicle == helicopter)
-                    return true;
-            }
-
-            return false;
         }
 
         private static AircraftRecoveryInventory.Entry findRecoveryEntry(Recovery recovery)
@@ -283,13 +312,19 @@ namespace AdvancedSar
             }
 
             if (recovery.deck.LaunchesDisabled)
+            {
+                checkBlockedRecovery(index);
                 return;
+            }
 
             recovery.quickTurnaround &= hasDeckTarget(recovery, recovery.remainingRange);
             if (recovery.cooldownSkipped && !recovery.quickTurnaround &&
                 (GameTime.missionElapsedTime - recovery.landedAt) *
                 Globals._multipliers[OptionsManager.Instance.FlightDeckTimingsMode] < recovery.cooldownDuration)
+            {
+                recovery.blockedSince = null;
                 return;
+            }
 
             var vehicle = findVehicle(recovery.deck, entry.Type);
             var squadron = findSquadron(vehicle, entry.Squadron);
@@ -321,8 +356,12 @@ namespace AdvancedSar
             var pending = recovery.deck.createLaunchTask(vehicle, loadout, squadron,
                 squadron.Callsigns[callsignIndex], parameters, true, float.NaN);
             if (pending == null)
+            {
+                checkBlockedRecovery(index);
                 return;
+            }
 
+            recovery.blockedSince = null;
             recovery.pending = pending;
             recovery.launchParameters = parameters;
             sarLaunches.Add(parameters, recovery);
@@ -365,13 +404,19 @@ namespace AdvancedSar
             }
 
             if (!helicopter._isInFlight || !helicopter.IsControllable)
+            {
+                if (hasRecoveryTask(recovery))
+                    recovery.blockedSince = null;
+                else
+                    checkBlockedRecovery(index);
                 return;
+            }
 
             removeRecovery(index, false);
             if (!canReceiveSarOrders(helicopter))
                 return;
 
-            if (!hasNoOrder(helicopter) || hasOtherWaypoints(recovery))
+            if (hasOtherMission(helicopter) || hasOtherWaypoints(recovery))
             {
                 reportStatus(helicopter, abortReport);
                 return;
@@ -453,6 +498,29 @@ namespace AdvancedSar
             recovery.home.ShowOrderFeedback($"SAR dropped off {survivors} survivors", 5f);
         }
 
+        private static void reportFuelTaken(Helicopter helicopter, float addedKg, float maxFuel)
+        {
+            int roundedKg = (int)Math.Round(addedKg);
+            if (roundedKg <= 0)
+                return;
+
+            int percent = maxFuel > 0 ? Math.Max(1, (int)Math.Round(addedKg / maxFuel * 100f)) : 0;
+            reportStatus(helicopter, $"Took on {roundedKg} kg of fuel (+{percent}%).");
+            helicopter.ShowOrderFeedback($"SAR refueled +{roundedKg} kg (+{percent}%)", 5f);
+        }
+
+        private static void applyDeckFuel(Helicopter helicopter, float fuelKg, float maxFuel, float fullActualRangeKm)
+        {
+            if (maxFuel <= 0)
+                return;
+
+            float clampedFuel = Math.Clamp(fuelKg, 0f, maxFuel);
+            float fraction = clampedFuel / maxFuel;
+            helicopter._hp._currentFuelMass = clampedFuel;
+            helicopter.RangeInKm.Value = helicopter._hp._maxRangeInKm * fraction;
+            helicopter.ActualRangeInKm.Value = fullActualRangeKm * fraction;
+        }
+
         [HarmonyPatch(typeof(HelicopterLanding), "onFixedUpdate")]
         private static class SarTouchdownPatch
         {
@@ -493,24 +561,63 @@ namespace AdvancedSar
                 return false;
 
             var recovery = recoveries[index];
-            int survivors = survivorsAboard(helicopter);
-            if (survivors == 0 || helicopter.EmbarkedGroundPersonnel >= helicopter._obp._transportCapacity ||
-                getDeckDepartureTarget(recovery, task) == null)
+            if (helicopter.EmbarkedGroundPersonnel >= helicopter._obp._transportCapacity)
                 return false;
 
+            int survivors = survivorsAboard(helicopter);
+            bool canRefuel = !helicopter._unlimitedFuel && helicopter._hp._maxFuel > 0 && helicopter._hp._maxRangeInKm > 0;
+            float currentFraction = canRefuel
+                ? Math.Clamp(helicopter.RangeInKm.Value / helicopter._hp._maxRangeInKm, 0f, 1f)
+                : 1f;
+            var currentFuelTarget = getDeckDepartureTarget(recovery, task, useFullFuel: false);
+            var fullFuelTarget = canRefuel ? getDeckDepartureTarget(recovery, task, useFullFuel: true) : currentFuelTarget;
+            if (fullFuelTarget == null)
+                return false;
+
+            bool needsRefuel = canRefuel && currentFraction < 0.999f &&
+                (currentFraction < hotRefuelThreshold || currentFuelTarget == null);
+            if (survivors == 0 && !needsRefuel)
+                return false;
+
+            double now = GameTime.missionElapsedTime;
             recovery.deckStop = landing;
-            recovery.nextDeckEvent = GameTime.missionElapsedTime + UnityEngine.Random.Range(5f, 10f) +
-                UnityEngine.Random.Range(3f, 5f);
+            rememberLaunchWaypoints(recovery);
+            recovery.unloadingComplete = survivors == 0;
+            if (!recovery.unloadingComplete)
+                recovery.nextDeckEvent = now + UnityEngine.Random.Range(5f, 10f) + UnityEngine.Random.Range(3f, 5f);
+            else
+                recovery.unloadingDoneAt = now;
+
+            recovery.hotRefueling = needsRefuel;
+            recovery.refuelingComplete = !needsRefuel;
+            if (needsRefuel)
+            {
+                float maxFuel = helicopter._hp._maxFuel;
+                float startFuelKg = maxFuel * currentFraction;
+                recovery.refuelStartKg = startFuelKg;
+                recovery.refuelCurrentKg = startFuelKg;
+                recovery.fullActualRangeKm = currentFraction > 0.001f
+                    ? helicopter.ActualRangeInKm.Value / currentFraction
+                    : helicopter._hp._maxRangeInKm;
+                recovery.refuelStartedAt = now + UnityEngine.Random.Range(8f, 12f);
+                recovery.lastFuelUpdate = recovery.refuelStartedAt;
+                recovery.refuelReported = false;
+            }
+            else
+            {
+                recovery.refuelingDoneAt = now;
+            }
+
             return true;
         }
 
-        private static ObjectBase getDeckDepartureTarget(Recovery recovery, FlightDeckTask task)
+        private static ObjectBase getDeckDepartureTarget(Recovery recovery, FlightDeckTask task, bool useFullFuel = false)
         {
             var helicopter = recovery.helicopter;
             var deck = recovery.deck;
             var order = helicopter.CurrentOrder.Value;
             if (!isAvailableHome(recovery.home) || !canReceiveSarOrders(helicopter) || helicopter._userRoot == null ||
-                (order != null && order.OrderType != Order.Type.None && order.OrderType != Order.Type.ReturnToBase) ||
+                redirectedFromHome(order, recovery.home) ||
                 helicopter.Disabled || helicopter._overallDamage > 0 || helicopter._fuelTanksDropped ||
                 deck.LaunchesDisabled || !deck.CanOperateHelicopterInCurrentSeaState(task.VehicleType) ||
                 GameTime.missionElapsedTime - deck._lastLaunchTime <= deck._launchDelay)
@@ -518,7 +625,17 @@ namespace AdvancedSar
 
             var position = recovery.home.getGeoPosition();
             double speed = helicopter._hp._maxSpeedSeaLevel;
-            double budget = getFuelBudgetSeconds(helicopter);
+            double budget;
+            if (useFullFuel && !helicopter._unlimitedFuel)
+            {
+                double burn = getFuelBurnPerSecond(helicopter);
+                budget = double.IsFinite(burn) && burn > 0 ? helicopter._hp._maxRangeInKm / burn : double.NaN;
+            }
+            else
+            {
+                budget = getFuelBudgetSeconds(helicopter);
+            }
+
             if (!double.IsFinite(speed) || speed <= 0 || (!helicopter._unlimitedFuel && !double.IsFinite(budget)))
                 return null;
 
@@ -526,62 +643,90 @@ namespace AdvancedSar
                 speed, budget, recovery.skippedRafts, null, out _, extraDistanceNmi: 2 * departureWaypointNmi);
         }
 
-        private static void endDeckStop(Recovery recovery)
+        private static bool ownsLanding(Recovery recovery)
         {
             var landing = recovery.deckStop;
+            var task = landing?._flightDeckTask;
+            var deck = recovery.deck;
+            return deck?.FlightDeckTasks != null && task != null && task._flightDeck == deck &&
+                task.Vehicle == recovery.helicopter &&
+                task._recoveryPoint != null && !task._isCancelled &&
+                task._forceRecoveryMode == FlightDeckTask.ForceRecoveryMode.None &&
+                ReferenceEquals(task._stateMachine?.CurrentState, landing) &&
+                !deck._flightDeckTasksToRemove.Contains(task) &&
+                (deck.FlightDeckTasks.Contains(task) || deck._flightDeckTasksToAdd.Contains(task));
+        }
+
+        private static void endDeckStop(Recovery recovery)
+        {
             var helicopter = recovery.helicopter;
+            bool ownsTask = ownsLanding(recovery);
             recovery.deckStop = null;
+            recovery.launchWaypoints = null;
             if (helicopter == null || helicopter.IsDestroyed || helicopter.IsDespawned)
                 return;
 
-            if (landing._flightDeckTask?._stateMachine != null &&
-                ReferenceEquals(landing._flightDeckTask._stateMachine.CurrentState, landing) &&
-                helicopter._hfcs != null)
+            if (ownsTask && helicopter._hfcs != null)
+            {
+                if (recovery.liftingOff)
+                    helicopter.transform.localPosition = recovery.liftoffStartLocalPos;
                 helicopter._hfcs.stopRotors();
+            }
 
-            if (!recovery.readyToDepart && recovery.unloaded > 0 && isAvailableHome(recovery.home))
+            if (!recovery.unloadingComplete && recovery.unloaded > 0 && isAvailableHome(recovery.home))
                 reportOffload(recovery, helicopter, recovery.unloaded);
+
+            if (recovery.hotRefueling && !recovery.refuelingComplete &&
+                recovery.refuelCurrentKg - recovery.refuelStartKg >= 1f)
+                reportFuelTaken(helicopter, recovery.refuelCurrentKg - recovery.refuelStartKg, helicopter._hp._maxFuel);
         }
 
         private static void updateDeckStop(int index, Recovery recovery)
         {
-            var landing = recovery.deckStop;
-            var task = landing._flightDeckTask;
             var helicopter = recovery.helicopter;
-            if (!isAvailableHome(recovery.home) || helicopter == null || helicopter.IsDestroyed || helicopter.IsDespawned)
+            if (!isAvailableHome(recovery.home) || recovery.home._obp._flightDeck != recovery.deck)
             {
                 removeRecovery(index, true);
+                reportLostHome(helicopter);
                 return;
             }
 
-            if (!ReferenceEquals(task._stateMachine.CurrentState, landing) || task._isCancelled ||
-                task._forceRecoveryMode != FlightDeckTask.ForceRecoveryMode.None)
-            {
-                endDeckStop(recovery);
-                return;
-            }
-
-            var order = helicopter.CurrentOrder.Value;
-            if (order != null && order.OrderType != Order.Type.None && order.OrderType != Order.Type.ReturnToBase)
+            if (helicopter == null || helicopter.IsDestroyed || helicopter.IsDespawned || !ownsLanding(recovery))
             {
                 removeRecovery(index, false);
-                reportStatus(helicopter, abortReport);
                 return;
+            }
+
+            var task = recovery.deckStop._flightDeckTask;
+            var order = helicopter.CurrentOrder.Value;
+            if (!recovery.cancelAfterLiftoff && redirectedFromHome(order, recovery.home))
+            {
+                reportStatus(helicopter, abortReport);
+                if (!recovery.liftingOff)
+                {
+                    removeRecovery(index, false);
+                    return;
+                }
+                recovery.cancelAfterLiftoff = true;
             }
 
             double now = GameTime.missionElapsedTime;
-            while (now >= recovery.nextDeckEvent)
+            if (recovery.liftingOff)
             {
-                if (recovery.readyToDepart)
-                {
-                    var target = getDeckDepartureTarget(recovery, task);
-                    if (target == null)
-                        endDeckStop(recovery);
-                    else
-                        departFromDeck(index, recovery, task, target);
-                    return;
-                }
+                double progress = Math.Clamp((now - recovery.liftoffStartedAt) / deckLiftoffSeconds, 0.0, 1.0);
+                float smooth = (float)(progress * progress * (3.0 - 2.0 * progress));
+                var pos = recovery.liftoffStartLocalPos;
+                pos.y += recovery.liftoffHeightUnity * smooth;
+                helicopter.transform.localPosition = pos;
 
+                if (progress >= 1.0)
+                    departFromDeck(index, recovery, task);
+
+                return;
+            }
+
+            while (!recovery.unloadingComplete && now >= recovery.nextDeckEvent)
+            {
                 if (survivorsAboard(helicopter) > 0)
                 {
                     helicopter._obp.CurrentTransportedOnBoard.Value--;
@@ -594,18 +739,64 @@ namespace AdvancedSar
                 {
                     if (recovery.unloaded > 0)
                         reportOffload(recovery, helicopter, recovery.unloaded);
-                    recovery.readyToDepart = true;
-                    recovery.nextDeckEvent += UnityEngine.Random.Range(2f, 4f);
+                    recovery.unloadingComplete = true;
+                    recovery.unloadingDoneAt = recovery.nextDeckEvent + UnityEngine.Random.Range(2f, 4f);
+                }
+            }
+
+            if (recovery.hotRefueling && !recovery.refuelingComplete && now >= recovery.refuelStartedAt)
+            {
+                if (!recovery.refuelReported)
+                {
+                    recovery.refuelReported = true;
+                    recovery.lastFuelUpdate = recovery.refuelStartedAt;
+                    reportStatus(helicopter, "Hot refueling on deck.");
+                }
+
+                double elapsed = now - recovery.lastFuelUpdate;
+                if (elapsed > 0)
+                {
+                    recovery.lastFuelUpdate = now;
+                    float maxFuel = helicopter._hp._maxFuel;
+                    double addedKg = elapsed * hotRefuelRateKgPerSec;
+                    recovery.refuelCurrentKg = Math.Min(maxFuel, recovery.refuelCurrentKg + (float)addedKg);
+                    applyDeckFuel(helicopter, recovery.refuelCurrentKg, maxFuel, recovery.fullActualRangeKm);
+
+                    if (recovery.refuelCurrentKg >= maxFuel - 0.01f)
+                    {
+                        recovery.refuelCurrentKg = maxFuel;
+                        applyDeckFuel(helicopter, maxFuel, maxFuel, recovery.fullActualRangeKm);
+                        recovery.refuelingComplete = true;
+                        recovery.refuelingDoneAt = now + UnityEngine.Random.Range(5f, 8f);
+                        reportFuelTaken(helicopter, recovery.refuelCurrentKg - recovery.refuelStartKg, maxFuel);
+                    }
+                }
+            }
+
+            if (recovery.unloadingComplete && recovery.refuelingComplete)
+            {
+                double departAt = Math.Max(recovery.unloadingDoneAt, recovery.refuelingDoneAt);
+                if (now >= departAt)
+                {
+                    var target = getDeckDepartureTarget(recovery, task, useFullFuel: false);
+                    if (target == null)
+                        endDeckStop(recovery);
+                    else
+                    {
+                        recovery.liftingOff = true;
+                        recovery.liftoffStartedAt = now;
+                        recovery.liftoffStartLocalPos = helicopter.transform.localPosition;
+                        recovery.liftoffHeightUnity = Utils.heightInFeetToUnity(deckLiftoffFeet);
+                        helicopter.PlayCodeAnimsForFlight(true);
+                    }
                 }
             }
         }
 
-        private static void departFromDeck(int index, Recovery recovery, FlightDeckTask task, ObjectBase target)
+        private static void releaseFromDeck(Recovery recovery, FlightDeckTask task)
         {
             var helicopter = recovery.helicopter;
             var deck = recovery.deck;
-            recovery.deckStop = null;
-            removeRecovery(index, false);
             task._recoveryPoint.ReleaseObject(helicopter);
             task._recoveryPoint.Release(helicopter);
             task._elevator?.ReleaseObject(helicopter);
@@ -618,6 +809,8 @@ namespace AdvancedSar
             helicopter._isInFlight = true;
             helicopter.GiveControl(recovery.home.getVelocityInKnots());
             helicopter._ignoreInCollisionAvoidanceAfterLaunch = true;
+            helicopter.DesiredAltitude.Value = Math.Max(helicopter.DesiredAltitude.Value,
+                (float)helicopter.getGeoPosition()._height);
             helicopter.setImmediateFlightConditions();
             helicopter.PlayCodeAnimsForFlight(true);
             helicopter.EnableColliders();
@@ -626,6 +819,36 @@ namespace AdvancedSar
             helicopter._weaponStatus = recovery.weaponStatus;
             helicopter.setEMCON(recovery.emcon, false);
             helicopter._statusInfo = string.Empty;
+        }
+
+        private static void departFromDeck(int index, Recovery recovery, FlightDeckTask task)
+        {
+            var helicopter = recovery.helicopter;
+            if (!recovery.cancelAfterLiftoff && hasOtherWaypoints(recovery))
+            {
+                recovery.cancelAfterLiftoff = true;
+                reportStatus(helicopter, abortReport);
+            }
+
+            var target = recovery.cancelAfterLiftoff ? null : getDeckDepartureTarget(recovery, task);
+            recovery.deckStop = null;
+            removeRecovery(index, false);
+            releaseFromDeck(recovery, task);
+            if (recovery.cancelAfterLiftoff)
+            {
+                var order = helicopter.CurrentOrder.Value;
+                if (order?.OrderType == Order.Type.ReturnToBase && order.TargetUnit == recovery.home)
+                    helicopter.setOrder(Order.Type.None, (ObjectBase)null, false);
+                return;
+            }
+
+            if (target == null)
+            {
+                if (hasNoOrder(helicopter))
+                    helicopter.setOrder(Order.Type.ReturnToBase, recovery.home, true);
+                return;
+            }
+
             pruneSkippedRafts(recovery.skippedRafts);
             startSarFlight(helicopter, target, recovery.survivorRelation, recovery.skippedRafts, afterTakeoff: true);
         }
@@ -643,7 +866,7 @@ namespace AdvancedSar
 
                 var recovery = recoveries.Find(item => !item.awaitingLaunch &&
                     item.helicopter == helicopter && item.deck == task._flightDeck);
-                if (recovery == null)
+                if (recovery == null || recovery.cancelAfterLiftoff)
                     return;
 
                 if (recovery.deckStop != null)
@@ -670,6 +893,7 @@ namespace AdvancedSar
                 var helicopter = __state.helicopter;
                 __state.recoveryId = helicopter.AircraftRecoveryId;
                 __state.helicopter = null;
+            __state.blockedSince = null;
                 __state.landedAt = GameTime.missionElapsedTime;
                 offloadSurvivors(__state, helicopter, __state.survivors);
 
@@ -746,6 +970,7 @@ namespace AdvancedSar
                 }
 
                 recovery.helicopter = helicopter;
+            recovery.blockedSince = null;
                 forgetLaunch(recovery);
                 return __exception;
             }

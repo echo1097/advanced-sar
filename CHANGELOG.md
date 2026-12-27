@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.2
+
+- Starting SAR from a ship no longer interrupts patrols, formations, transport missions or existing launch orders. You can still use **Begin SAR** on an individual helicopter to change its orders.
+- Helicopters waiting their turn at a raft now move on if nobody has been picked up for 5 in-game minutes.
+- Healthy SAR helicopters can now hot-refuel on deck while unloading survivors if fuel is below 70% or too low for the next raft.
+- Fixed helicopters clipping through the flight deck when taking off during SAR. If you cancel SAR during takeoff, the helicopter finishes its vertical climb before returning control to you.
+- Changing altitude during takeoff, departure, transit, holding or RTB no longer cancels SAR. The helicopter keeps its ordered altitude as the waypoint follows the drifting raft. Changing altitude during final descent, pickup approach or hover still cancels SAR.
+- After pickup, helicopters climb to at least 500 feet for RTB or if the next raft is more than 10 nautical miles away. If they were higher before descending, they climb back to that altitude. Helicopters flying to another raft within 10 nautical miles stay low.
+- If the home flight deck becomes unavailable, the helicopter ends SAR and reports it in the status terminal.
+- Saving during SAR now keeps your waypoints and normal raft pickup setting. The temporary SAR waypoint is left out of the save. If the helicopter is still at pickup height, the game saves its previous altitude. Use **Begin SAR** to resume the rescue after loading.
+- SAR now clears abandoned recoveries and launch requests. Fixed SAR holding onto old rafts and toolbar buttons in memory. Helicopters now reuse their pickup lists.
+
 ## 0.6.1
 
 - Added Search & Rescue to the ship Orders menu. It sends the ship's airborne helicopters and launches the ones on deck.

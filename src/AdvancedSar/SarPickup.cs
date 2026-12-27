@@ -13,6 +13,8 @@ namespace AdvancedSar
         private const float maxPickupSpeedKnots = 13;
         private const float altitudeToleranceFeet = 5;
         private const float departureClimbFeet = 150;
+        private const float postPickupClimbFeet = 500;
+        private const double postPickupClimbDistanceNmi = 10;
         private const float departureWaypointNmi = 1f;
         private const double departureClearanceNmi = 0.6;
         private const float stagingDistanceNmi = 0.7f;
@@ -48,6 +50,7 @@ namespace AdvancedSar
         {
             internal readonly Helicopter helicopter;
             internal readonly RelationsState survivorRelation;
+            internal readonly List<ObjectBase> pickupRafts = new List<ObjectBase>(1);
             internal GoToWaypointTask waypoint;
             internal HashSet<ObjectBase> skippedRafts;
             internal ObjectBase raft;
@@ -58,7 +61,7 @@ namespace AdvancedSar
             internal float? savedAltitude;
             internal bool retried;
             internal bool directApproach;
-            internal bool? originalPickupPermission;
+            internal bool pickupAllowed;
             internal IDisposable pickupSubscription;
             private int lastOnBoard;
             internal double stageStarted;
@@ -73,6 +76,7 @@ namespace AdvancedSar
             internal bool hasTurn;
             internal long turnOrder;
             internal int holdSlot;
+            internal int holdSurvivors;
             internal bool holdReached;
 
             internal Assignment(Helicopter helicopter, ObjectBase raft, GoToWaypointTask waypoint, float approachHeading,
@@ -97,7 +101,7 @@ namespace AdvancedSar
             {
                 int rescued = onBoard - lastOnBoard;
                 lastOnBoard = onBoard;
-                if (rescued <= 0 || stage != SarStage.Hover || !helicopter.RaftPickUpAllowed.Value)
+                if (rescued <= 0 || stage != SarStage.Hover || !pickupAllowed)
                     return;
 
                 lastPickupProgress = GameTime.missionElapsedTime;
@@ -111,15 +115,33 @@ namespace AdvancedSar
             {
                 var raftList = AccessTools.Field(typeof(ObjectsManager), nameof(ObjectsManager._listOfAllRafts));
                 var filter = AccessTools.Method(typeof(SarPickupPatch), nameof(getPickupRafts));
+                var permission = AccessTools.PropertyGetter(typeof(ObjectBase), nameof(ObjectBase.RaftPickUpAllowed));
+                var readValue = AccessTools.PropertyGetter(typeof(ReactiveProperty<bool>), nameof(ReactiveProperty<bool>.Value));
+                var checkPermission = AccessTools.Method(typeof(SarPickupPatch), nameof(canPickUp));
+                bool readingPermission = false;
                 foreach (var instruction in instructions)
                 {
                     yield return instruction;
-                    if (instruction.LoadsField(raftList))
+                    if (readingPermission && instruction.Calls(readValue))
+                    {
+                        yield return new CodeInstruction(OpCodes.Ldarg_0);
+                        yield return new CodeInstruction(OpCodes.Call, checkPermission);
+                    }
+                    else if (instruction.LoadsField(raftList))
                     {
                         yield return new CodeInstruction(OpCodes.Ldarg_0);
                         yield return new CodeInstruction(OpCodes.Call, filter);
                     }
+                    readingPermission = instruction.Calls(permission);
                 }
+            }
+
+            private static bool canPickUp(bool allowed, ObjectBase pickupUnit)
+            {
+                if (pickupUnit is Helicopter helicopter)
+                    return findAssignment(helicopter)?.pickupAllowed ?? allowed;
+
+                return allowed;
             }
 
             private static List<ObjectBase> getPickupRafts(List<ObjectBase> activeRafts, ObjectBase pickupUnit)
@@ -127,14 +149,14 @@ namespace AdvancedSar
                 if (!(pickupUnit is Helicopter helicopter))
                     return activeRafts;
 
-                var assignment = assignments.Find(current => current.helicopter == helicopter);
+                var assignment = findAssignment(helicopter);
                 if (assignment == null)
                     return activeRafts;
 
-                if (assignment.stage != SarStage.Hover || !hasActiveRaft(assignment, activeRafts))
+                if (!assignment.pickupAllowed || assignment.stage != SarStage.Hover || !hasActiveRaft(assignment, activeRafts))
                     return noPickupRafts;
 
-                return new List<ObjectBase> { assignment.raft };
+                return assignment.pickupRafts;
             }
         }
 
@@ -196,7 +218,7 @@ namespace AdvancedSar
             assignment.attemptDeadline = missionTime + pickupSeconds +
                 3 * secondsPerHour * distance / Math.Max(1, helicopter._hp._maxSpeedSeaLevel);
             assignment.stage = SarStage.Transit;
-            suspendPickup(assignment);
+            assignment.pickupAllowed = false;
             moveSarWaypoint(assignment, target, helicopter.DesiredAltitude.Value);
             updateApproach(assignment, position, raft, missionTime);
         }
@@ -288,14 +310,9 @@ namespace AdvancedSar
             }
 
             if (GeoPosition.HaversineDistanceNmi(assignment.destination, target) >= pickupDriftNmi)
-                moveSarWaypoint(assignment, target, assignment.destination._height);
-        }
-
-        private static void suspendPickup(Assignment assignment)
-        {
-            var permission = assignment.helicopter.RaftPickUpAllowed;
-            assignment.originalPickupPermission ??= permission.Value;
-            permission.Value = false;
+                moveSarWaypoint(assignment, target, isPickupAltitudeLocked(assignment.stage)
+                    ? assignment.destination._height
+                    : helicopter.DesiredAltitude.Value);
         }
 
         private static void updatePickup(int index, double missionTime, List<ObjectBase> activeRafts)
@@ -326,7 +343,7 @@ namespace AdvancedSar
 
             if (assignment.stage == SarStage.Holding)
             {
-                updateHolding(assignment, missionTime);
+                updateHolding(index, missionTime);
                 return;
             }
 
@@ -361,9 +378,9 @@ namespace AdvancedSar
                 {
                     bool allowPickup = slow && distance <= pickupDistanceNmi &&
                         height <= Utils.heightInFeetToUnity(maxPickupHeightFeet);
-                    if (allowPickup && !helicopter.RaftPickUpAllowed.Value)
+                    if (allowPickup && !assignment.pickupAllowed)
                         assignment.lastPickupProgress = missionTime;
-                    helicopter.RaftPickUpAllowed.Value = allowPickup;
+                    assignment.pickupAllowed = allowPickup;
 
                     if (slow && distance > pickupDistanceNmi && missionTime - assignment.hoverStarted >= settleSeconds)
                     {
@@ -425,9 +442,11 @@ namespace AdvancedSar
         private static void updateDeparture(int index, double missionTime, List<ObjectBase> activeRafts)
         {
             var assignment = assignments[index];
-            var position = assignment.helicopter.getGeoPosition();
+            var helicopter = assignment.helicopter;
+            var position = helicopter.getGeoPosition();
+            double requiredHeight = Math.Min(assignment.destination._height, helicopter.DesiredAltitude.Value);
             if (GeoPosition.HaversineDistanceNmi(assignment.departureOrigin, position) >= departureClearanceNmi &&
-                position._height >= assignment.destination._height - Utils.heightInFeetToUnity(altitudeToleranceFeet))
+                position._height >= requiredHeight - Utils.heightInFeetToUnity(altitudeToleranceFeet))
             {
                 if (hasActiveRaft(assignment, activeRafts) &&
                     findReachableSarTarget(assignment.helicopter, assignment.survivorRelation, out _,
@@ -441,17 +460,6 @@ namespace AdvancedSar
 
             if (missionTime - assignment.stageStarted >= pickupSeconds)
                 endSar(index, "SAR ended. Helicopter did not clear the departure route");
-        }
-
-        private static void restorePickupPermission(Assignment assignment)
-        {
-            if (!assignment.originalPickupPermission.HasValue)
-                return;
-
-            if (assignment.helicopter != null)
-                assignment.helicopter.RaftPickUpAllowed.Value = assignment.originalPickupPermission.Value;
-
-            assignment.originalPickupPermission = null;
         }
 
         private static void skipRaft(Assignment assignment)
