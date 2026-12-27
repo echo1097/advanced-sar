@@ -36,7 +36,7 @@ namespace AdvancedSar
 
             foreach (var raft in ObjectsManager.Instance._listOfAllRafts)
             {
-                if (getEligibleSurvivorCount(raft, ship._taskforce, side) > 0)
+                if (getEligibleSurvivorCount(raft, ship._taskforce, side, out _) > 0)
                     return true;
             }
             return false;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3
+
+- **Begin SAR** from ships and helicopters now prioritizes friendly survivors, then rescues neutral survivors. Previously neutral survivors were ignored (my fault)
+
 ## 0.6.2
 
 - Starting SAR from a ship no longer interrupts patrols, formations, transport missions or existing launch orders. You can still use **Begin SAR** on an individual helicopter to change its orders.

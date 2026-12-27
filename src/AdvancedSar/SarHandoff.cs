@@ -65,7 +65,7 @@ namespace AdvancedSar
                 return false;
 
             int survivors = getEligibleSurvivorCount(assignment.raft, assignment.helicopter._taskforce,
-                assignment.survivorRelation);
+                assignment.survivorRelation, out _);
             return survivors - seatsAhead(assignment.raft, assignment) <= 0;
         }
 

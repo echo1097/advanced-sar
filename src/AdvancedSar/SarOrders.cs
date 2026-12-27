@@ -90,7 +90,7 @@ namespace AdvancedSar
 
         private static string survivorSide(RelationsState survivorRelation)
         {
-            return survivorRelation == RelationsState.Hostile ? "enemy" : "friendly";
+            return survivorRelation == RelationsState.Hostile ? "enemy" : "friendly or neutral";
         }
 
         private static void reportStatus(ObjectBase unit, string message)
@@ -469,7 +469,7 @@ namespace AdvancedSar
 
         private static bool hasActiveRaft(Assignment assignment, List<ObjectBase> activeRafts)
         {
-            return getEligibleSurvivorCount(assignment.raft, assignment.helicopter._taskforce, assignment.survivorRelation) > 0 &&
+            return getEligibleSurvivorCount(assignment.raft, assignment.helicopter._taskforce, assignment.survivorRelation, out _) > 0 &&
                 activeRafts.Contains(assignment.raft);
         }
 
@@ -515,6 +515,7 @@ namespace AdvancedSar
                 return null;
 
             ObjectBase bestRaft = null;
+            bool bestIsNeutral = false;
             bool bestShared = false;
             int fewestSurvivors = int.MaxValue;
             double bestDistance = double.PositiveInfinity;
@@ -525,7 +526,7 @@ namespace AdvancedSar
                 if (retryRaft != null && raft != retryRaft)
                     continue;
 
-                int survivors = getEligibleSurvivorCount(raft, taskforce, survivorRelation);
+                int survivors = getEligibleSurvivorCount(raft, taskforce, survivorRelation, out bool isNeutral);
                 if (survivors <= 0 || skippedRafts?.Contains(raft) == true)
                     continue;
 
@@ -549,7 +550,9 @@ namespace AdvancedSar
                 }
 
                 bool better = bestRaft == null;
-                if (!better && shared != bestShared)
+                if (!better && isNeutral != bestIsNeutral)
+                    better = !isNeutral;
+                else if (!better && shared != bestShared)
                     better = !shared;
                 else if (!better && survivors != fewestSurvivors)
                     better = survivors < fewestSurvivors;
@@ -559,6 +562,7 @@ namespace AdvancedSar
                 if (better)
                 {
                     bestRaft = raft;
+                    bestIsNeutral = isNeutral;
                     bestShared = shared;
                     fewestSurvivors = survivors;
                     bestDistance = distance;
@@ -568,10 +572,16 @@ namespace AdvancedSar
             return bestRaft;
         }
 
-        private static int getEligibleSurvivorCount(ObjectBase raft, Taskforce taskforce, RelationsState survivorRelation)
+        private static int getEligibleSurvivorCount(ObjectBase raft, Taskforce taskforce,
+            RelationsState survivorRelation, out bool isNeutral)
         {
-            if (raft == null || raft.IsDestroyed || raft.IsDespawned || raft._taskforce == null ||
-                taskforce.RelationshipTo(raft._taskforce) != survivorRelation)
+            isNeutral = false;
+            if (raft == null || raft.IsDestroyed || raft.IsDespawned || raft._taskforce == null)
+                return 0;
+
+            var relation = taskforce.RelationshipTo(raft._taskforce);
+            isNeutral = relation == RelationsState.Neutral;
+            if (relation != survivorRelation && !(survivorRelation == RelationsState.Friendly && isNeutral))
                 return 0;
 
             return raft._obp.CurrentTransportedOnBoard.Value;
