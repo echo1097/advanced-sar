@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Begin SAR** now rescues neutral survivors after friendly survivors. **Begin SAR for Enemy Survivors** still targets only enemy rafts.
+
 ## 0.6.2
 
 - Starting SAR from a ship no longer interrupts patrols, formations, transport missions or existing launch orders. You can still use **Begin SAR** on an individual helicopter to change its orders.

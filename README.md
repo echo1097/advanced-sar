@@ -5,10 +5,10 @@
 ## Features
 
 - Toggle color-coded markers on the tactical map for life boats/rafts, see how many survivors are aboard each one.
-- Use **Begin SAR** for friendly survivors or **Begin SAR for Enemy Survivors** for enemy survivors from a helicopter's **Orders > Search & Rescue** menu. **Cancel SAR** stops either order.
-- Helicopters spread out across rafts for their selected side, prioritize rafts based on distance and survivor count, and check they have enough fuel to make the trip.
+- From a ship or helicopter's **Orders > Search & Rescue** menu, choose **Begin SAR** to rescue friendly survivors first, then neutral survivors. **Begin SAR for Enemy Survivors** targets only enemy rafts. **Cancel SAR** stops either order.
+- Helicopters can head for neutral rafts once all reachable friendly rafts have enough seats on the way. Within each side, helicopters spread out across rafts and prioritize by survivor count, then distance. They check fuel for the round trip.
 - When a raft has more survivors than one helicopter can seat, more helicopters join until there are enough free seats for everyone. The first to arrive picks up while the others hold nearby, then they take turns. Waiting helicopters move on if they are no longer needed or if nobody gets picked up for five in-game minutes.
-- From a ship's **Orders > Search & Rescue** menu, choose friendly or enemy survivors to dispatch idle airborne helicopters with free seats and prepare available helicopters on board. Existing patrols, formations, transport missions, waypoints and launches stay intact. Use **Begin SAR** on an individual helicopter to redirect it yourself.
+- Starting either order from a ship dispatches idle airborne helicopters with free seats and prepares available helicopters on board. Existing patrols, formations, transport missions, waypoints and launches stay intact. Use **Begin SAR** on an individual helicopter to redirect it yourself.
 - The flight deck selects the rescue, transport, passenger, ferry, or empty loadout with the most seats. You can cancel a queued launch from the flight deck.
 - Helicopters descend, hover for pickup, and move on to another raft if they have room and fuel.
 - Helicopters return to where they launched from (ship, airfield, etc), unload survivors, and relaunch automatically if reachable rafts remain. 
